@@ -1,0 +1,4 @@
+{"cpu_brand":"Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz","physical_cores":6,"logical_threads":12,
+ "features":{"sse42":true,"avx":true,"avx2":true,"fma":true,"f16c":true,"bmi1":true,"bmi2":true,
+ "avx512f":false,"avx512cd":false,"avx512vl":false,"avx512dq":false,"avx512bw":false},
+ "ram_total":17179869184,"ram_available":11811160064,"os":"Windows 11","free_disk":200000000000,"gpus":[]}

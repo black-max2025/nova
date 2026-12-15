@@ -40,10 +40,13 @@ jobs:
         shell: pwsh
         run: |
           git -C llama.cpp rev-parse HEAD | Tee-Object engine-commit.txt
+      - uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
       - name: Configure (tier X1 flags)
         shell: pwsh
         run: |
-          cmake -S llama.cpp -B build -G "Visual Studio 17 2022" -A x64 `
+          pip install ninja
+          cmake -S llama.cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
             -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF `
             -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
@@ -52,14 +55,13 @@ jobs:
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
         shell: pwsh
-        run: cmake --build build --config Release --target llama-server llama-cli llama-bench -j 4
+        run: cmake --build build --target llama-server llama-cli llama-bench -j 4
       - name: Collect
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/engine-x1 | Out-Null
-          Get-ChildItem build -Recurse -Include llama-server.exe,llama-cli.exe,llama-bench.exe |
-            Where-Object { $_.FullName -match "Release" } | Copy-Item -Destination dist/engine-x1
-          Get-ChildItem build -Recurse -Filter *.dll | Where-Object { $_.FullName -match "Release" } | Copy-Item -Destination dist/engine-x1
+          Get-ChildItem build -Recurse -Include llama-server.exe,llama-cli.exe,llama-bench.exe | Copy-Item -Destination dist/engine-x1
+          Get-ChildItem build -Recurse -Filter *.dll | Copy-Item -Destination dist/engine-x1 -ErrorAction SilentlyContinue
           Copy-Item llama.cpp/LICENSE dist/engine-x1/LICENSE-llama.cpp
           Get-ChildItem dist/engine-x1 | Format-Table Name,Length
       - name: Instruction scan (fails the job on forbidden opcodes)

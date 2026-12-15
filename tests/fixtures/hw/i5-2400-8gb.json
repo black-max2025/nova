@@ -1,0 +1,4 @@
+{"cpu_brand":"Intel(R) Core(TM) i5-2400 CPU @ 3.10GHz","physical_cores":4,"logical_threads":4,
+ "features":{"sse42":true,"avx":true,"avx2":false,"fma":false,"f16c":false,"bmi1":false,"bmi2":false,
+ "avx512f":false,"avx512cd":false,"avx512vl":false,"avx512dq":false,"avx512bw":false},
+ "ram_total":8589934592,"ram_available":5905580032,"os":"Windows 10","free_disk":100000000000,"gpus":[]}

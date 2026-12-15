@@ -1,0 +1,4 @@
+{"cpu_brand":"Intel(R) Xeon(R) W-2125","physical_cores":4,"logical_threads":8,
+ "features":{"sse42":true,"avx":true,"avx2":true,"fma":true,"f16c":true,"bmi1":true,"bmi2":true,
+ "avx512f":true,"avx512cd":true,"avx512vl":true,"avx512dq":true,"avx512bw":true},
+ "ram_total":34359738368,"ram_available":28000000000,"os":"Windows 11","free_disk":300000000000,"gpus":[]}

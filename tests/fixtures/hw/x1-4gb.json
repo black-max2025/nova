@@ -1,0 +1,4 @@
+{"cpu_brand":"Intel(R) Core(TM) i3-3220 CPU @ 3.30GHz","physical_cores":2,"logical_threads":4,
+ "features":{"sse42":true,"avx":true,"avx2":false,"fma":false,"f16c":true,"bmi1":false,"bmi2":false,
+ "avx512f":false,"avx512cd":false,"avx512vl":false,"avx512dq":false,"avx512bw":false},
+ "ram_total":4294967296,"ram_available":2684354560,"os":"Windows 10","free_disk":50000000000,"gpus":[]}

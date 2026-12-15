@@ -29,4 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tools/audit_docs.py || true
+      - name: Audit specification package (tools expect docs/ layout)
+        run: |
+          mkdir -p /tmp/audit/tools /tmp/audit/docs
+          cp docs/specification/* /tmp/audit/docs/
+          cp tools/* /tmp/audit/tools/
+          python3 /tmp/audit/tools/audit_docs.py

@@ -454,8 +454,10 @@ mod tests {
         let d = tempdir().unwrap();
         fs::create_dir(d.path().join("protected")).unwrap();
         let mut g = guard(d.path(), RootMode::ReadWrite);
-        g.add_deny(fs::canonicalize(d.path().join("protected")).unwrap());
-        let canon = fs::canonicalize(d.path()).unwrap();
+        g.add_deny(strip_verbatim(
+            fs::canonicalize(d.path().join("protected")).unwrap(),
+        ));
+        let canon = strip_verbatim(fs::canonicalize(d.path()).unwrap());
         let e = g
             .resolve(&canon.join("protected/x").to_string_lossy(), false)
             .unwrap_err();
