@@ -1,0 +1,45 @@
+name: windows
+# Dedicated native Windows build + test (user priority 1-4). Runs on every push to dev branches.
+on:
+  push:
+    branches: ["dev/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Toolchain versions
+        shell: pwsh
+        run: |
+          rustc -Vv; cargo -V
+          systeminfo | Select-String "OS Name","OS Version"
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors | Format-List
+      - name: Test (workspace, Windows-native)
+        shell: pwsh
+        run: |
+          cargo test --workspace --no-fail-fast -- --nocapture 2>&1 | Tee-Object -FilePath test-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Summarize results and skipped Windows tests
+        if: always()
+        shell: pwsh
+        run: |
+          "## Windows test results" | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Select-String -Path test-output.txt -Pattern "^test result:" | ForEach-Object { '- ' + $_.Line } | Out-File $env:GITHUB_STEP_SUMMARY -Append
+          $sk = Select-String -Path test-output.txt -Pattern "SKIPPED"
+          if ($sk) { "### Skipped (environment limits, NOT passes)" | Out-File $env:GITHUB_STEP_SUMMARY -Append; $sk | ForEach-Object { '- ' + $_.Line } | Out-File $env:GITHUB_STEP_SUMMARY -Append }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test-output
+          path: test-output.txt

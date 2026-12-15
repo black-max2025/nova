@@ -1,0 +1,122 @@
+name: engine-build
+# Reproducible Windows build of llama.cpp for CPU tier X1 (AVX only; no AVX2/FMA/F16C/BMI).
+# HWO-016: after build the binaries are disassembled and the job FAILS on any instruction outside X1.
+# Passing this job proves "no forbidden opcodes in the scanned code ranges" and "builds on a modern runner".
+# It does NOT prove the engine runs on a real i5-2400 (blocker B2).
+on:
+  workflow_dispatch:
+    inputs:
+      llama_tag:
+        description: llama.cpp tag
+        default: b13326
+  push:
+    branches: ["dev/**"]
+    paths: ["engine-build/**", ".github/workflows/engine-build.yml"]
+
+permissions:
+  contents: read
+
+env:
+  LLAMA_TAG: ${{ github.event.inputs.llama_tag || 'b13326' }}
+
+jobs:
+  engine-x1:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ggml-org/llama.cpp
+          ref: ${{ env.LLAMA_TAG }}
+          path: llama.cpp
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Scanner self-test (must flag known-bad opcodes)
+        shell: pwsh
+        run: |
+          pip install pefile capstone
+          python engine-build/scan_instructions.py --selftest
+      - name: Record upstream commit
+        shell: pwsh
+        run: |
+          git -C llama.cpp rev-parse HEAD | Tee-Object engine-commit.txt
+      - name: Configure (tier X1 flags)
+        shell: pwsh
+        run: |
+          cmake -S llama.cpp -B build -G "Visual Studio 17 2022" -A x64 `
+            -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF `
+            -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
+            -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded 2>&1 | Tee-Object configure.log
+          Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --target llama-server llama-cli llama-bench -j 4
+      - name: Collect
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/engine-x1 | Out-Null
+          Get-ChildItem build -Recurse -Include llama-server.exe,llama-cli.exe,llama-bench.exe |
+            Where-Object { $_.FullName -match "Release" } | Copy-Item -Destination dist/engine-x1
+          Get-ChildItem build -Recurse -Filter *.dll | Where-Object { $_.FullName -match "Release" } | Copy-Item -Destination dist/engine-x1
+          Copy-Item llama.cpp/LICENSE dist/engine-x1/LICENSE-llama.cpp
+          Get-ChildItem dist/engine-x1 | Format-Table Name,Length
+      - name: Instruction scan (fails the job on forbidden opcodes)
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | ForEach-Object FullName
+          python engine-build/scan_instructions.py --tier x1 @files 2>&1 | Tee-Object scan-report.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Dynamic dependencies (should be system DLLs only)
+        shell: pwsh
+        run: |
+          pip install pefile | Out-Null
+          python -c "import pefile,glob;[print(f, sorted({e.dll.decode() for e in pefile.PE(f).DIRECTORY_ENTRY_IMPORT})) for f in glob.glob('dist/engine-x1/*.exe')]" 2>&1 | Tee-Object imports.txt
+      - name: Smoke test on the runner CPU (NOT an X1 proof)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name | Format-List
+          dist/engine-x1/llama-server.exe --version 2>&1 | Tee-Object smoke-version.txt
+          dist/engine-x1/llama-server.exe --help 2>&1 | Out-File engine-help.txt
+          Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile tiny.gguf
+          dist/engine-x1/llama-cli.exe -m tiny.gguf -p "Once upon a time" -n 16 -no-cnv 2>&1 | Tee-Object smoke-generate.txt
+      - name: Intel SDE Sandy Bridge emulation smoke test (best effort)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # Result is recorded in the step outcome; the manifest below states honestly whether it ran.
+          $url = "https://downloadmirror.intel.com/859732/sde-external-9.58.0-2025-06-16-win.tar.xz"
+          Invoke-WebRequest $url -OutFile sde.tar.xz
+          tar -xf sde.tar.xz
+          $sde = Get-ChildItem -Recurse -Filter sde.exe | Select-Object -First 1
+          & $sde.FullName -snb -- dist/engine-x1/llama-cli.exe -m tiny.gguf -p "Once upon a time" -n 16 -no-cnv 2>&1 | Tee-Object sde-generate.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "SDE_SNB_OK" | Out-File sde-ok.txt
+      - name: Package + manifest (unsigned)
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/engine-x1/* -DestinationPath engine-x1-$env:LLAMA_TAG.zip
+          $h = (Get-FileHash engine-x1-$env:LLAMA_TAG.zip -Algorithm SHA256).Hash.ToLower()
+          $sde = Test-Path sde-ok.txt
+          $m = [ordered]@{ tag=$env:LLAMA_TAG; commit=(Get-Content engine-commit.txt | Select-Object -First 1); tier="x1";
+                 asset="engine-x1-$env:LLAMA_TAG.zip"; sha256=$h; size=(Get-Item engine-x1-$env:LLAMA_TAG.zip).Length;
+                 licence="MIT (llama.cpp)"; verification=[ordered]@{ instruction_scan="passed (job would have failed otherwise)";
+                 sde_snb_smoke= $(if ($sde) {"passed"} else {"NOT VERIFIED"}); real_x1_hardware="NOT TESTED" };
+                 signature="UNSIGNED - offline Ed25519 signing is a release step (ADR-008)" }
+          $m | ConvertTo-Json -Depth 5 | Out-File engine-manifest-x1.json -Encoding utf8
+          Get-Content engine-manifest-x1.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-x1-${{ env.LLAMA_TAG }}
+          path: |
+            engine-x1-*.zip
+            engine-manifest-x1.json
+            scan-report.txt
+            imports.txt
+            configure.log
+            engine-help.txt
+            smoke-*.txt
+            sde-*.txt

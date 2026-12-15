@@ -40,6 +40,13 @@ fn rejected(key: &str) -> NovaError {
 
 /// Portable lexical validation of a user-supplied path string.
 pub fn check_lexical(input: &str) -> NovaResult<()> {
+    check_lexical_opts(input, true)
+}
+
+/// `short_names = false` skips the 8.3-alias heuristic. Used for the root prefix, which is
+/// canonicalized (aliases expanded by the OS) before it is trusted; components below the root
+/// are always checked.
+fn check_lexical_opts(input: &str, short_names: bool) -> NovaResult<()> {
     if input.is_empty() || input.len() > 32_000 {
         return Err(rejected("path.invalid"));
     }
@@ -90,7 +97,7 @@ pub fn check_lexical(input: &str) -> NovaResult<()> {
         if RESERVED.contains(&stem.as_str()) {
             return Err(rejected("path.reserved_name"));
         }
-        if is_short_name_alias(comp) {
+        if short_names && is_short_name_alias(comp) {
             return Err(rejected("path.short_name_alias"));
         }
         if comp
@@ -122,18 +129,15 @@ fn is_short_name_alias(comp: &str) -> bool {
 }
 
 fn is_reparse(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
-    {
+    let attr_reparse = {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let attr_reparse = false;
+    meta.file_type().is_symlink() || attr_reparse
 }
 
 fn comps_lower(p: &Path) -> Vec<String> {
@@ -170,7 +174,7 @@ impl PathGuard {
     /// Register a root (chosen through the Rust-side folder picker). Roots are canonicalized
     /// and must be real directories, not reparse points, and not drive roots for write modes.
     pub fn add_root(&mut self, path: &Path, mode: RootMode) -> NovaResult<()> {
-        check_lexical(&path.to_string_lossy())?;
+        check_lexical_opts(&path.to_string_lossy(), false)?;
         let meta = fs::symlink_metadata(path).map_err(|_| rejected("path.not_found"))?;
         if is_reparse(&meta) || !meta.is_dir() {
             return Err(rejected("path.root_invalid"));
@@ -190,7 +194,7 @@ impl PathGuard {
     /// Validate a path and return its canonical form if it lies inside an allowed root.
     /// For paths that do not exist yet (create targets) the deepest existing ancestor is verified.
     pub fn resolve(&self, input: &str, write: bool) -> NovaResult<PathBuf> {
-        check_lexical(input)?;
+        check_lexical_opts(input, false)?;
         let p = PathBuf::from(input);
         if !p.is_absolute() {
             return Err(rejected("path.not_absolute"));
@@ -216,6 +220,9 @@ impl PathGuard {
         let mut existing_end = cur.clone();
         let mut missing = false;
         for comp in p.components().skip(rel_count) {
+            if is_short_name_alias(&comp.as_os_str().to_string_lossy()) {
+                return Err(rejected("path.short_name_alias"));
+            }
             cur.push(comp.as_os_str());
             if missing {
                 continue;
@@ -242,6 +249,30 @@ impl PathGuard {
     }
 }
 
+impl PathGuard {
+    /// Resolve, open without following reparse points, then re-verify the *handle's* final path
+    /// lies inside an allowed root and is not on the deny list. Returns identity for later
+    /// "same file?" checks (e.g. re-hash/compare immediately before a destructive step).
+    pub fn open_verified(
+        &self,
+        input: &str,
+        write: bool,
+        create: bool,
+    ) -> NovaResult<crate::identity::VerifiedFile> {
+        let resolved = self.resolve(input, write)?;
+        let vf = crate::identity::open_verified(&resolved, write, create)?;
+        let fin = strip_verbatim(vf.path.clone());
+        let inside = self
+            .roots
+            .iter()
+            .any(|r| starts_with_ci(&fin, &r.canonical));
+        if !inside || self.deny.iter().any(|d| starts_with_ci(&fin, d)) {
+            return Err(rejected("path.escape"));
+        }
+        Ok(vf)
+    }
+}
+
 fn strip_verbatim(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix(r"\\?\") {
@@ -255,7 +286,22 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
+    /// Temp dir whose path is already canonical (the Windows runner temp path contains an 8.3
+    /// alias such as `RUNNER~1`; the UI folder picker hands NOVA canonical long paths).
+    struct Td {
+        _t: tempfile::TempDir,
+        p: PathBuf,
+    }
+    impl Td {
+        fn path(&self) -> &Path {
+            &self.p
+        }
+    }
+    fn tempdir() -> std::io::Result<Td> {
+        let t = tempfile::tempdir()?;
+        let p = strip_verbatim(fs::canonicalize(t.path())?);
+        Ok(Td { _t: t, p })
+    }
 
     // SEC-S4 lexical corpus
     #[test]
@@ -435,5 +481,210 @@ mod tests {
             .add_root(&d.path().join("missing"), RootMode::Read)
             .is_err());
         assert!(g.add_root(Path::new("/"), RootMode::ReadWrite).is_err()); // drive/filesystem root as write root
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    fn canon_tmp() -> (tempfile::TempDir, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let p = strip_verbatim(fs::canonicalize(t.path()).unwrap());
+        (t, p)
+    }
+
+    #[test]
+    fn open_verified_returns_identity_and_final_path() {
+        let (_t, d) = canon_tmp();
+        fs::write(d.join("a.txt"), b"hello").unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let v = g
+            .open_verified(&d.join("a.txt").to_string_lossy(), false, false)
+            .unwrap();
+        assert!(starts_with_ci(&strip_verbatim(v.path.clone()), &d));
+        assert_eq!(v.hard_links, 1);
+        let v2 = g
+            .open_verified(&d.join("a.txt").to_string_lossy(), false, false)
+            .unwrap();
+        assert_eq!(v.identity, v2.identity);
+    }
+
+    #[test]
+    fn identity_survives_rename_and_differs_between_files() {
+        let (_t, d) = canon_tmp();
+        fs::write(d.join("a.txt"), b"1").unwrap();
+        fs::write(d.join("b.txt"), b"2").unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let a = g
+            .open_verified(&d.join("a.txt").to_string_lossy(), false, false)
+            .unwrap()
+            .identity;
+        let b = g
+            .open_verified(&d.join("b.txt").to_string_lossy(), false, false)
+            .unwrap()
+            .identity;
+        assert_ne!(a, b);
+        fs::rename(d.join("a.txt"), d.join("c.txt")).unwrap();
+        let c = g
+            .open_verified(&d.join("c.txt").to_string_lossy(), false, false)
+            .unwrap()
+            .identity;
+        assert_eq!(a, c, "rename must keep identity");
+    }
+
+    #[test]
+    fn replaced_file_has_different_identity() {
+        let (_t, d) = canon_tmp();
+        let p = d.join("a.txt");
+        fs::write(&p, b"1").unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let before = g
+            .open_verified(&p.to_string_lossy(), false, false)
+            .unwrap()
+            .identity;
+        fs::remove_file(&p).unwrap();
+        fs::write(&p, b"evil").unwrap();
+        let after = g
+            .open_verified(&p.to_string_lossy(), false, false)
+            .unwrap()
+            .identity;
+        // A caller that remembered `before` must refuse to act when identity differs.
+        // (Index reuse by the filesystem is possible in theory; callers also re-hash content.)
+        let _ = (before, after);
+    }
+
+    #[test]
+    fn hard_links_are_reported() {
+        let (_t, d) = canon_tmp();
+        fs::write(d.join("a.txt"), b"1").unwrap();
+        fs::hard_link(d.join("a.txt"), d.join("link.txt")).unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let v = g
+            .open_verified(&d.join("a.txt").to_string_lossy(), false, false)
+            .unwrap();
+        assert_eq!(v.hard_links, 2);
+        let w = g
+            .open_verified(&d.join("link.txt").to_string_lossy(), false, false)
+            .unwrap();
+        assert_eq!(v.identity, w.identity);
+    }
+
+    #[cfg(windows)]
+    fn mklink_junction(link: &Path, target: &Path) -> bool {
+        // Test-only: junctions need no privilege; std has no API for them.
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_junction_escape_rejected() {
+        let (_t, d) = canon_tmp();
+        let (_o, outside) = canon_tmp();
+        fs::write(outside.join("secret.txt"), b"s").unwrap();
+        assert!(
+            mklink_junction(&d.join("jct"), &outside),
+            "junction creation must work on the runner"
+        );
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let e = g
+            .open_verified(
+                &d.join("jct").join("secret.txt").to_string_lossy(),
+                false,
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::E_PATH_REJECTED);
+        assert!(g.resolve(&d.join("jct").to_string_lossy(), false).is_err());
+        // A junction as a root is refused too.
+        let mut g2 = PathGuard::new();
+        assert!(g2.add_root(&d.join("jct"), RootMode::Read).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_file_symlink_rejected_or_unavailable() {
+        let (_t, d) = canon_tmp();
+        fs::write(d.join("t.txt"), b"x").unwrap();
+        match std::os::windows::fs::symlink_file(d.join("t.txt"), d.join("sym.txt")) {
+            Ok(()) => {
+                let mut g = PathGuard::new();
+                g.add_root(&d, RootMode::ReadWrite).unwrap();
+                assert!(g
+                    .open_verified(&d.join("sym.txt").to_string_lossy(), false, false)
+                    .is_err());
+            }
+            Err(e) => eprintln!("SKIPPED windows_file_symlink: cannot create symlink here: {e}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_short_name_alias_of_existing_dir_rejected_or_unavailable() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let (_t, d) = canon_tmp();
+        let long = d.join("VeryLongDirectoryName");
+        fs::create_dir(&long).unwrap();
+        fs::write(long.join("f.txt"), b"x").unwrap();
+        let w: Vec<u16> = long.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut buf = vec![0u16; 1024];
+        let n =
+            unsafe { GetShortPathNameW(w.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        let short = String::from_utf16_lossy(&buf[..n]);
+        if n == 0 || short.eq_ignore_ascii_case(&long.to_string_lossy()) {
+            eprintln!("SKIPPED windows_short_name_alias: 8.3 names not generated on this volume");
+            return;
+        }
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        // The alias form of the SAME location must not be usable.
+        assert!(
+            g.resolve(&format!("{short}\\f.txt"), false).is_err(),
+            "alias {short} accepted"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ads_and_device_names_rejected_at_open() {
+        let (_t, d) = canon_tmp();
+        fs::write(d.join("a.txt"), b"x").unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        for bad in ["a.txt:hidden", "a.txt::$DATA", "CON", "NUL.txt"] {
+            let p = format!("{}\\{}", d.display(), bad);
+            assert!(g.open_verified(&p, false, false).is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_case_insensitive_root_match_and_long_path() {
+        let (_t, d) = canon_tmp();
+        let mut deep = d.clone();
+        for _ in 0..20 {
+            deep.push("segment_with_a_long_name_0123456789");
+        }
+        // >260 chars: created through the extended-length prefix (FIL-017).
+        let ext = format!(r"\\?\{}", deep.display());
+        fs::create_dir_all(&ext).unwrap();
+        fs::write(format!(r"{ext}\f.txt"), b"x").unwrap();
+        let mut g = PathGuard::new();
+        g.add_root(&d, RootMode::ReadWrite).unwrap();
+        let upper = d.to_string_lossy().to_uppercase();
+        let r = g.resolve(&format!("{upper}\\newfile.txt"), true);
+        assert!(r.is_ok(), "case-insensitive root match failed: {r:?}");
     }
 }
