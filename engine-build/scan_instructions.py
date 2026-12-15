@@ -11,6 +11,10 @@ Usage: scan_instructions.py --tier x1 FILE [FILE...]
        scan_instructions.py --selftest
 """
 import argparse
+import bisect
+import collections
+import os
+import re
 import struct
 import sys
 
@@ -89,15 +93,68 @@ def scan_file(path, tier="x1"):
     md.detail = True
     bad = group_ids(FORBID_GROUPS_X1)
     ranges, source = code_ranges(pe)
-    findings, total, n_bad = [], 0, 0
+    findings, total = [], 0
     for b, e in ranges:
         code = pe.get_data(b, e - b)
-        local = []
-        total += scan_bytes(code, pe.OPTIONAL_HEADER.ImageBase + b, md, bad, local, limit=10**9)
-        n_bad += len(local)
-        findings.extend(local[: max(0, 50 - len(findings))])
+        total += scan_bytes(code, pe.OPTIONAL_HEADER.ImageBase + b, md, bad, findings, limit=10**9)
     return {"file": path, "ranges": len(ranges), "source": source, "instructions": total,
-            "forbidden": n_bad, "examples": findings}
+            "forbidden": len(findings), "all": findings, "examples": findings[:20]}
+
+
+MAP_LINE = re.compile(r"^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{16})\s+((?:[fi]\s+)*)(\S+)\s*$", re.I)
+
+
+def parse_map(text):
+    """MSVC /MAP 'Publics by Value' -> sorted list of (va, symbol, lib_or_object)."""
+    syms = []
+    for line in text.splitlines():
+        m = MAP_LINE.match(line)
+        if not m:
+            continue
+        name, va, flags, obj = m.groups()
+        if "f" in flags.split():
+            syms.append((int(va, 16), name, obj))
+    syms.sort()
+    return syms
+
+
+class Attributor:
+    def __init__(self, syms):
+        self.syms = syms
+        self.addrs = [s[0] for s in syms]
+
+    def lookup(self, va):
+        i = bisect.bisect_right(self.addrs, va) - 1
+        if i < 0:
+            return ("?", "<no-symbol>")
+        return (self.syms[i][2], self.syms[i][1])
+
+
+# Microsoft CRT / STL objects: these contain runtime-dispatched code (guarded by __isa_available /
+# IsProcessorFeaturePresent). Findings here are REPORTED and tracked, but proving they are never executed
+# on X1 is the job of the emulator/real-hardware run, not of the static scan.
+DEFAULT_ALLOW_OBJ = r"^(libucrt|libvcruntime|libcmt|libcpmt|msvcrt|msvcprt|vcruntime|ucrt|libconcrt)\b"
+
+
+def lib_of(obj):
+    return obj.split(":")[0] if ":" in obj else obj
+
+
+def summarize(findings_all, attr, allow_re):
+    """findings_all: list of (addr, mnemonic, ops, why). Returns (by_obj, bad_count, allowed_count)."""
+    by = collections.defaultdict(lambda: collections.Counter())
+    samples = {}
+    bad = allowed = 0
+    for addr, m, ops, why in findings_all:
+        obj, sym = attr.lookup(addr) if attr else ("<no-map>", "?")
+        key = (obj, sym)
+        by[key][m] += 1
+        samples.setdefault(key, addr)
+        if attr and allow_re.search(lib_of(obj)):
+            allowed += 1
+        else:
+            bad += 1
+    return by, samples, bad, allowed
 
 
 def selftest():
@@ -116,6 +173,19 @@ def selftest():
         "vzeroupper (allowed)": (bytes.fromhex("c5f877"), False),
     }
     ok = True
+    sample = """ Address         Publics by Value              Rva+Base               Lib:Object
+
+ 0001:00001000       main                       0000000140001000 f   main.obj
+ 0001:00002000       __std_find_trivial_1       0000000140002000 f   libcpmt:vector_algorithms.obj
+ 0001:00003000       ggml_vec_dot_q4_0          0000000140003000 f   ggml-cpu.c.obj
+ 0002:00000010       some_data                  0000000140010010     main.obj
+"""
+    a = Attributor(parse_map(sample))
+    got = [a.lookup(0x140002010), a.lookup(0x140003fff), a.lookup(0x140001000)]
+    exp = [("libcpmt:vector_algorithms.obj", "__std_find_trivial_1"), ("ggml-cpu.c.obj", "ggml_vec_dot_q4_0"), ("main.obj", "main")]
+    mp = got == exp and lib_of("libcpmt:x.obj") == "libcpmt" and re.search(DEFAULT_ALLOW_OBJ, "libcpmt") and not re.search(DEFAULT_ALLOW_OBJ, "ggml-cpu.c.obj")
+    print(f"[{'OK ' if mp else 'FAIL'}] map parsing/attribution/allow-list: {got}")
+    ok &= bool(mp)
     for name, (code, expect) in cases.items():
         found = []
         scan_bytes(code, 0, md, bad, found)
@@ -130,6 +200,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tier", default="x1")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--map-dir", help="directory with <exe>.map files from the MSVC linker (/MAP)")
+    ap.add_argument("--allow-obj", default=DEFAULT_ALLOW_OBJ, help="regex of libs whose findings are reported, not failed")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     if a.selftest:
@@ -137,15 +209,26 @@ def main():
     if a.tier != "x1":
         sys.exit("only tier x1 implemented")
     failed = False
+    allow_re = re.compile(a.allow_obj, re.I)
     for f in a.files:
         r = scan_file(f)
         if "error" in r:
             print(f"SKIP {f}: {r['error']}")
             continue
         print(f"{f}: {r['instructions']} instructions in {r['ranges']} ranges via {r['source']}; forbidden={r['forbidden']}")
-        for addr, m, ops, why in r["examples"][:20]:
-            print(f"    {addr:#x}  {m} {ops}   [{why}]")
-        failed |= r["forbidden"] > 0
+        attr = None
+        mp = os.path.join(a.map_dir, os.path.splitext(os.path.basename(f))[0] + ".map") if a.map_dir else None
+        if mp and os.path.isfile(mp):
+            attr = Attributor(parse_map(open(mp, encoding="utf-8", errors="replace").read()))
+            print(f"  attribution via {mp}: {len(attr.syms)} function symbols")
+        else:
+            print("  NO linker map: findings cannot be attributed and all count as failures")
+        by, samples, bad, allowed = summarize(r["all"], attr, allow_re)
+        for (obj, sym), c in sorted(by.items(), key=lambda kv: -sum(kv[1].values())):
+            tag = "ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION"
+            print(f"  [{tag}] {obj} :: {sym}  first@{samples[(obj, sym)]:#x}  {dict(c)}")
+        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed}")
+        failed |= bad > 0
     sys.exit(1 if failed else 0)
 
 

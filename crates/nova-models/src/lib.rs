@@ -358,8 +358,9 @@ pub fn fit(need: u64, budget: u64) -> Fit {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod testutil {
+/// Synthetic GGUF builder for tests (feature `testutil`, never enabled in release builds).
+#[cfg(any(test, feature = "testutil"))]
+pub mod testutil {
     pub enum V<'a> {
         U32(u32),
         Str(&'a str),
