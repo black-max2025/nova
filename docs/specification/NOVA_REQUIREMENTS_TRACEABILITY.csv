@@ -1,0 +1,181 @@
+﻿Requirement_ID,Requirement_Description,Related_Module,Security_Classification,Implementation_Guidance,Acceptance_Test_ID,Priority
+DSK-001,Per-user Windows 10 x64 installer; no administrator rights for install or normal use,Desktop application,S2,Tauri NSIS installMode currentUser; no requireAdministrator manifest,AT-DSK-001,P0
+DSK-002,Full Arabic RTL and English LTR UI with live switching and mirrored layout,Desktop application,S0,dir attr from language; CSS logical properties; i18n JSON; dir=auto on user text,AT-DSK-002,P0
+DSK-003,"Light, dark and system themes persisted",Desktop application,S0,CSS variables; data-theme; prefers-color-scheme,AT-DSK-003,P0
+DSK-004,Persistent versioned settings with migrations and rollback on failure,Desktop application,S1,settings table + schema_migrations; pre-migration backup,AT-DSK-004,P0
+DSK-005,No background polling when idle; engine unloaded after idle timeout,Desktop application,S0,Event-driven; timers only for scheduler and idle-unload,AT-DSK-005,P0
+DSK-006,Cold start to interactive UI within target without starting engine,Desktop application,S0,Lazy init; defer hardware scan to async task,AT-DSK-006,P0
+DSK-007,Single application instance; second launch focuses first,Desktop application,S1,tauri single-instance plugin,AT-DSK-007,P1
+DSK-008,Strict CSP; no remote content in webview; minimal Tauri capabilities; devtools off in release,Desktop application,S4,SECURITY section 5 configuration; CI lint of capability files,AT-DSK-008,P0
+DSK-009,No telemetry; crash data local only,Desktop application,S3,No analytics deps; cargo-deny ban list,AT-DSK-009,P0
+DSK-010,Default language from OS locale; manual override,Desktop application,S0,GetUserDefaultLocaleName; setting override,AT-DSK-010,P1
+DSK-011,"Keyboard navigation, focus order and screen-reader labels in both languages",Desktop application,S0,Semantic HTML; aria-labels from i18n,AT-DSK-011,P1
+DSK-012,"First-run wizard: language, hardware scan, engine, model, permission explainer",Desktop application,S2,Wizard state machine persisted; each network step needs approval,AT-DSK-012,P0
+ENG-001,InferenceBackend adapter trait with llama.cpp implementation,Inference engine,S1,Trait in nova-engine; no llama types leak to other crates,AT-ENG-001,P0
+ENG-002,Engine child process bound to 127.0.0.1 on ephemeral port with per-launch random API key via environment,Inference engine,S4,LLAMA_API_KEY env; port chosen and verified by Rust; owner PID check,AT-ENG-002,P0
+ENG-003,Engine runs in Job Object (kill on close) at below-normal priority,Inference engine,S3,windows crate JobObject; CREATE_NEW_PROCESS_GROUP,AT-ENG-003,P0
+ENG-004,"Signed engine manifest (Ed25519) lists tag, asset, SHA-256, tier, licence",Inference engine,S4,Embedded public key; manifest signature verified before use,AT-ENG-004,P0
+ENG-005,Engine download only after explicit approval with hash verification and atomic install,Inference engine,S4,PERM_DOWNLOAD; part file then verify then rename into versioned dir,AT-ENG-005,P0
+ENG-006,Import existing local engine as unverified with probe and warning,Inference engine,S4,Pick folder; hash; run --version; mark verified=false; approval per new hash,AT-ENG-006,P1
+ENG-007,Engine compatibility detection selects highest build tier not exceeding CPU tier,Inference engine,S1,Compare engine manifest tier with HWO tier,AT-ENG-007,P0
+ENG-008,"Crash detection, bounded restart with backoff, fallback tier on illegal instruction",Inference engine,S2,Exit code 0xC000001D maps to incompatible; max 3 restarts per 5 min,AT-ENG-008,P0
+ENG-009,Side-by-side engine versions with rollback and safe removal of NOVA-managed engines only,Inference engine,S3,Versioned dirs; refuse remove of active or imported-external path,AT-ENG-009,P1
+ENG-010,Health and readiness polling with load timeout and cancellation,Inference engine,S1,"Poll /health: 503 loading, 200 ready",AT-ENG-010,P0
+ENG-011,Streaming chat via SSE; stop aborts connection and generation halts,Inference engine,S1,reqwest stream; drop on cancel; verify slot idle,AT-ENG-011,P0
+ENG-012,Engine stdout/stderr captured in bounded redacted ring buffer,Inference engine,S2,Ring buffer 1 MiB; redact key and paths option,AT-ENG-012,P1
+ENG-013,Disable engine built-in web UI and unnecessary endpoints,Inference engine,S3,Launch flags no-webui; do not enable metrics or slots unless required (verify flags on pinned build),AT-ENG-013,P0
+ENG-014,Backend registry supports future adapters; remote OpenAI-compatible disabled by default,Inference engine,S4,BackendId enum plus feature flag; remote requires PERM_NET and per-session approval,AT-ENG-014,P2
+MDL-001,Register local GGUF models by reference without copying,Model manager,S1,models table stores path size mtime,AT-MDL-001,P0
+MDL-002,Bounded GGUF metadata parser resistant to malformed input,Model manager,S4,Custom reader with caps on strings arrays KV counts; cargo-fuzz target,AT-MDL-002,P0
+MDL-003,"Show model metadata: name, architecture, parameters, quantization, size, context length, layers",Model manager,S1,Read general.* and arch.* keys,AT-MDL-003,P0
+MDL-004,"Estimate RAM requirement from weights, KV cache and overhead",Model manager,S1,Formula in PERFORMANCE section 4,AT-MDL-004,P0
+MDL-005,"Download models from approved sources with approval, resume, disk check, hash verify",Model manager,S4,PERM_DOWNLOAD; host allowlist; Range resume; sha256 compare,AT-MDL-005,P1
+MDL-006,Select and switch active model with safe unload and load state machine,Model manager,S2,Engine restart with new LaunchConfig; UI state events,AT-MDL-006,P0
+MDL-007,Removing a registration never deletes the file; deletion is a separate approved Recycle Bin action,Model manager,S3,Distinct commands model_unregister and model_delete_file_request,AT-MDL-007,P0
+MDL-008,Model compatibility test: load and generate a short output,Model manager,S1,Spawn engine temp config; 8-token generation,AT-MDL-008,P0
+MDL-009,Short benchmark producing measured prompt and generation speed,Model manager,S1,Benchmark protocol PERFORMANCE section 7,AT-MDL-009,P0
+MDL-010,Compare available model configurations side by side,Model manager,S0,Table from benchmarks and RAM estimates,AT-MDL-010,P1
+MDL-011,"Model capability profile (template, thinking, tool use) with conservative defaults",Model manager,S1,Resolution: user override then built-in table then default none,AT-MDL-011,P0
+MDL-012,Approved download-source list changeable only with explicit confirmation,Model manager,S3,Settings change requires native dialog,AT-MDL-012,P1
+MDL-013,Display model licence information when available,Model manager,S0,Read general.license and card metadata,AT-MDL-013,P2
+HWO-001,"Detect CPU model, physical cores and logical threads",Hardware optimizer,S1,CPUID and GetLogicalProcessorInformationEx,AT-HWO-001,P0
+HWO-002,Detect SSE4.2 AVX AVX2 FMA F16C BMI1 BMI2 and AVX-512 at runtime,Hardware optimizer,S1,std is_x86_feature_detected plus OS state check,AT-HWO-002,P0
+HWO-003,Detect total and available RAM,Hardware optimizer,S1,GlobalMemoryStatusEx,AT-HWO-003,P0
+HWO-004,Enumerate GPU and probe acceleration support; acceleration off by default,Hardware optimizer,S1,DXGI enumeration; optional Vulkan probe,AT-HWO-004,P1
+HWO-005,Detect OS version and free disk space for engines and models volume,Hardware optimizer,S1,RtlGetVersion via windows crate; GetDiskFreeSpaceEx,AT-HWO-005,P0
+HWO-006,Compute current system resource pressure level,Hardware optimizer,S1,Composite score LOW MED HIGH,AT-HWO-006,P1
+HWO-007,Classify CPU tier X0 X1 X2 X3,Hardware optimizer,S1,Rules in PERFORMANCE section 1,AT-HWO-007,P0
+HWO-008,Select highest engine build tier not exceeding CPU tier,Hardware optimizer,S1,Selection function with manifest,AT-HWO-008,P0
+HWO-009,Compute memory budget with OS reserve and NOVA overhead,Hardware optimizer,S1,Formula PERFORMANCE section 4,AT-HWO-009,P0
+HWO-010,Tune CPU thread count for generation and batch,Hardware optimizer,S1,Candidates phys-1 and phys; benchmark-informed,AT-HWO-010,P0
+HWO-011,Choose context size that fits memory budget,Hardware optimizer,S1,Reduce ctx stepwise to fit; min 1024,AT-HWO-011,P0
+HWO-012,"Provide Automatic, Maximum Speed, Maximum Quality and Manual profiles",Hardware optimizer,S1,Derivation table PERFORMANCE section 6,AT-HWO-012,P0
+HWO-013,Benchmark-based optimization preferring stable repeatable configurations,Hardware optimizer,S1,"Warm-up, 5 runs, CV cap, lowest variance within 5 percent of best",AT-HWO-013,P1
+HWO-014,Explain quality versus speed trade-offs in the UI without promising results,Hardware optimizer,S0,Plain-language i18n strings; no absolute claims,AT-HWO-014,P1
+HWO-015,Cache benchmark by hardware-model-engine fingerprint and invalidate on change,Hardware optimizer,S1,Fingerprint hash in benchmarks table,AT-HWO-015,P1
+HWO-016,Prevent unsupported CPU instructions: CI instruction scan plus runtime guard,Hardware optimizer,S4,objdump scan of engine binaries; SDE smoke test; exit-code guard,AT-HWO-016,P0
+HWO-017,Manual profile with out-of-memory guardrails and hard limit,Hardware optimizer,S1,Hard cap need <= 0.85 x available; explicit warning for overrides,AT-HWO-017,P0
+CHT-001,Streaming chat responses,AI chat,S1,SSE to Tauri Channel ChatEvent,AT-CHT-001,P0
+CHT-002,"Create, rename and delete conversations with delete confirmation",AI chat,S2,conversations repo; confirm dialog,AT-CHT-002,P0
+CHT-003,Search conversation history including Arabic,AI chat,S1,FTS5 with normalizer,AT-CHT-003,P1
+CHT-004,"Copy, regenerate and stop generation",AI chat,S1,Regenerate creates sibling; stop aborts,AT-CHT-004,P0
+CHT-005,Export conversations as Markdown and JSON,AI chat,S2,Save dialog via Rust; PERM_FS_WRITE for chosen file,AT-CHT-005,P1
+CHT-006,Model selector and generation status display,AI chat,S0,Status from engine state events,AT-CHT-006,P0
+CHT-007,Show token counts and generation speed when the engine reports them,AI chat,S0,Use server timings fields else n/a,AT-CHT-007,P1
+CHT-008,"Normal, Thinking and Automatic modes honoring model capability",AI chat,S1,Capability profile gates modes; router for AUTO,AT-CHT-008,P0
+CHT-009,Use model-specific chat templates,AI chat,S1,Server jinja template from GGUF; per-family overrides,AT-CHT-009,P0
+CHT-010,Never fabricate reasoning traces; show only model-emitted reasoning labeled as such,AI chat,S1,Store reasoning field only if engine returns it,AT-CHT-010,P0
+CHT-011,Context window management with visible indicator and defined truncation policy,AI chat,S1,Token counting via engine tokenize; drop oldest first,AT-CHT-011,P0
+CHT-012,Sanitized Markdown rendering without raw HTML or remote resources,AI chat,S4,Markdown parser with HTML disabled; link rewriting,AT-CHT-012,P0
+CHT-013,Private chat mode not written to disk,AI chat,S2,In-memory only conversation flag,AT-CHT-013,P1
+CHT-014,Preserve partial output on stop or engine crash,AI chat,S2,Persist partial=true,AT-CHT-014,P1
+MEM-001,SQLite WAL database with migrations and integrity check,Persistent memory,S2,rusqlite bundled FTS5; quick_check at start,AT-MEM-001,P0
+MEM-002,"CRUD for facts, preferences, projects, tasks and context items",Persistent memory,S2,memory_items repo,AT-MEM-002,P1
+MEM-003,Model-proposed memories wait in a pending queue for user approval,Persistent memory,S2,memory.propose tool writes pending only,AT-MEM-003,P1
+MEM-004,Secret detector blocks storing passwords keys tokens and card numbers,Persistent memory,S3,Pattern set SECURITY section 9; Luhn,AT-MEM-004,P0
+MEM-005,FTS5 retrieval with English and Arabic normalization,Persistent memory,S1,unicode61 plus custom normalizer,AT-MEM-005,P1
+MEM-006,Token-budgeted memory injection shown to the user,Persistent memory,S1,Top-k BM25 within 400 token budget,AT-MEM-006,P1
+MEM-007,Archive and restore memory items,Persistent memory,S2,status field,AT-MEM-007,P1
+MEM-008,"Global memory switch, per-chat disable and wipe all with typed confirmation",Persistent memory,S3,Settings and wipe command; checkpoint WAL,AT-MEM-008,P1
+MEM-009,No resident embedding model; any embeddings are on-demand optional,Persistent memory,S1,Design constraint; P2 optional,AT-MEM-009,P0
+MEM-010,Database backup export and restore,Persistent memory,S2,SQLite online backup API,AT-MEM-010,P1
+MON-001,Report CPU usage from measurements,System monitor,S1,sysinfo two-sample CPU,AT-MON-001,P0
+MON-002,Report RAM total used and free from measurements,System monitor,S1,GlobalMemoryStatusEx via sysinfo,AT-MON-002,P0
+MON-003,Report disks and free space,System monitor,S1,sysinfo disks,AT-MON-003,P0
+MON-004,List active processes with CPU and RAM,System monitor,S1,sysinfo process refresh on demand,AT-MON-004,P0
+MON-005,Adaptive sampling only while consumed with low overhead,System monitor,S1,Subscribe unsubscribe; 2 s interval,AT-MON-005,P1
+MON-006,LLM may not alter or invent system statistics; numbers verified against tool result,System monitor,S3,Template answer; verifier compares numerics,AT-MON-006,P0
+MON-007,Every reported value includes timestamp and source,System monitor,S1,ToolResult struct,AT-MON-007,P1
+APP-001,Application allowlist with path SHA-256 and signer info,Application management,S3,app_allowlist table; WinVerifyTrust optional,AT-APP-001,P1
+APP-002,Launch allowlisted applications without a shell using fixed arguments,Application management,S3,CreateProcess with argv; PERM_APP_LAUNCH,AT-APP-002,P1
+APP-003,Open default browser and validated URLs,Application management,S3,ShellExecute open on http and https only,AT-APP-003,P1
+APP-004,Monitor process start and termination,Application management,S1,Adaptive polling of watched identities,AT-APP-004,P1
+APP-005,Track CPU and RAM of watched processes,Application management,S1,Per-process sampling,AT-APP-005,P1
+APP-006,Read permitted application logs with tail limits,Application management,S3,PERM_FS_READ scoped to granted log paths,AT-APP-006,P1
+APP-007,Progress shown only when exposed by API or declared log rule,Application management,S1,ProgressSource adapters,AT-APP-007,P1
+APP-008,Terminate processes only after approval; graceful first; deny critical processes,Application management,S3,PERM_PROC_TERMINATE; identity recheck; deny list,AT-APP-008,P1
+APP-009,Redact command-line arguments in displays and audit,Application management,S3,Redaction rules for tokens and passwords,AT-APP-009,P1
+FIL-001,Scoped file roots chosen through Rust-side folder picker,File manager,S3,fs_roots table; PERM_FS_READ and FS_WRITE,AT-FIL-001,P0
+FIL-002,"Strict path validation: canonical, reparse points, ADS, UNC, reserved names, deny list",File manager,S4,PathGuard SECURITY section 6,AT-FIL-002,P0
+FIL-003,"Browse, filter, categorize and sort files",File manager,S1,Lazy listing with pagination,AT-FIL-003,P1
+FIL-004,File inventory with large-file and temp-file discovery rules,File manager,S1,Cancellable scan; explicit temp rule list,AT-FIL-004,P1
+FIL-005,"Create folders move and copy via plans with preview, approval and collision policy",File manager,S3,Plan then approve then execute; journal,AT-FIL-005,P1
+FIL-006,Batch rename with preview and conflict detection,File manager,S3,Pattern engine; case-insensitive collision check,AT-FIL-006,P1
+FIL-007,Folder organization proposals require preview and approval,File manager,S3,Rules-based categories; LLM suggestions only as proposals,AT-FIL-007,P1
+FIL-008,Duplicate detection by staged SHA-256 content hashing,File manager,S1,size then 64 KiB hash then full SHA-256,AT-FIL-008,P1
+FIL-009,Duplicate groups with space savings and no silent deletion; keep-one invariant and re-hash before removal,File manager,S3,Recycle Bin removal after native approval,AT-FIL-009,P1
+FIL-010,ZIP creation for files and folders with progress and cancel,File manager,S2,zip crate streaming writer,AT-FIL-010,P1
+FIL-011,ZIP integrity validation after creation,File manager,S1,Re-read entries and verify CRC and sizes,AT-FIL-011,P1
+FIL-012,"Safe extraction: no traversal, no symlinks, size entry and ratio caps, no silent overwrite",File manager,S4,enclosed_name; caps SECURITY section 11,AT-FIL-012,P1
+FIL-013,Report measured space savings only,File manager,S1,Compare actual byte sizes after write,AT-FIL-013,P1
+FIL-014,Deletion only to Recycle Bin with approval; no permanent delete in v1,File manager,S3,IFileOperation recycle,AT-FIL-014,P0
+FIL-015,Never delete source files automatically after compression,File manager,S3,Separate approved plan,AT-FIL-015,P1
+FIL-016,Operation journal and undo for move rename copy and mkdir,File manager,S2,file_journal states,AT-FIL-016,P1
+FIL-017,Support long paths and Unicode filenames,File manager,S1,Internal extended-length prefix; UTF-16 handling,AT-FIL-017,P1
+FIL-018,Temporary-file cleanup via explicit rules and approved plan,File manager,S3,Rule list; Recycle Bin,AT-FIL-018,P1
+NET-001,Internet disabled by default; each external search or transfer needs approval showing exact query or URL,Internet research,S4,Global switch plus per-action approval hash,AT-NET-001,P1
+NET-002,Search provider abstraction with user-configured providers,Internet research,S4,SearchProvider trait; Brave API SearXNG Wikipedia,AT-NET-002,P1
+NET-003,Display web results with titles snippets and source links,Internet research,S1,Result cards,AT-NET-003,P1
+NET-004,Fetch pages with SSRF protection and size time limits,Internet research,S4,Resolve then IP check then connect; redirect revalidation,AT-NET-004,P1
+NET-005,Readable-text extraction and summarization in a tool-less quarantined LLM call,Internet research,S4,scraper plus readability; separate call without tools,AT-NET-005,P1
+NET-006,Source comparison with per-claim source links,Internet research,S1,Comparison table from fetched sources only,AT-NET-006,P1
+NET-007,Prompt injection defenses: taint tracking and no model-controlled permissions,Internet research,S4,SECURITY section 8,AT-NET-007,P1
+NET-008,Open selected result in default browser after validation,Internet research,S3,BRW-001 path,AT-NET-008,P1
+NET-009,Save research notes only when approved,Internet research,S2,research_notes repo,AT-NET-009,P1
+NET-010,Uploading local files requires separate PERM_UPLOAD approval showing file hash and destination,Internet research,S4,Upload only through approved constructor,AT-NET-010,P1
+NET-011,TLS verification via rustls with no bypass; secrets not logged,Internet research,S4,No danger_accept_invalid_certs; log redaction,AT-NET-011,P1
+NET-012,Provider credentials stored in Windows Credential Manager,Internet research,S3,keyring/windows crate,AT-NET-012,P1
+BRW-001,Open validated http(s) URLs in default browser; reject other schemes and embedded credentials,Browser integration,S3,URL parser plus allowlist schemes,AT-BRW-001,P1
+BRW-002,Open approved search results in browser,Browser integration,S3,Click plus validation,AT-BRW-002,P1
+BRW-003,Display search information inside NOVA as native sanitized text cards,Browser integration,S4,No embedded remote webview,AT-BRW-003,P1
+BRW-004,Never claim access to browser tabs without a real approved integration,Browser integration,S1,Copy review; no capability exposed,AT-BRW-004,P1
+REM-001,One-time reminders,Reminders and notifications,S2,reminders repo; scheduler,AT-REM-001,P1
+REM-002,Recurring reminders: daily weekly monthly interval,Reminders and notifications,S2,Rule model with jiff,AT-REM-002,P1
+REM-003,Date time and timezone selection with correct DST handling,Reminders and notifications,S2,IANA tz; nonexistent time shifts forward; ambiguous uses first,AT-REM-003,P1
+REM-004,Native Windows toast notifications,Reminders and notifications,S2,Notification API with AppUserModelID from installer,AT-REM-004,P1
+REM-005,Quiet hours defer notifications,Reminders and notifications,S2,Defer queue; urgent flag,AT-REM-005,P1
+REM-006,Reminder history including missed and snoozed,Reminders and notifications,S2,reminder_history table,AT-REM-006,P1
+REM-007,"Persistent background operation is opt-in, transparent and visible",Reminders and notifications,S3,PERM_SCHEDULE; tray toggle; HKCU Run toggle with explanation,AT-REM-007,P1
+REM-008,Disabling background mode removes all registrations,Reminders and notifications,S3,Remove Run key and tray residency,AT-REM-008,P1
+REM-009,Natural-language reminders require confirmation of absolute date and time,Reminders and notifications,S2,Parser output shown before save,AT-REM-009,P1
+EXP-001,Sortable filterable table component,Tables and exports,S0,UI component,AT-EXP-001,P1
+EXP-002,Task lists with due dates and completion,Tables and exports,S2,tasks as memory kind or reminders link,AT-EXP-002,P1
+EXP-003,CSV export with UTF-8 BOM and formula-injection guard,Tables and exports,S2,csv crate; prefix dangerous cells,AT-EXP-003,P1
+EXP-004,XLSX export using lightweight writer,Tables and exports,S2,rust_xlsxwriter streaming mode,AT-EXP-004,P1
+EXP-005,Report export as Markdown and self-contained HTML,Tables and exports,S2,Templates without scripts,AT-EXP-005,P1
+EXP-006,File inventory export,Tables and exports,S2,Reuse EXP-003 EXP-004 writers,AT-EXP-006,P1
+EXP-007,Research report export with source links,Tables and exports,S2,Includes URLs and retrieval dates,AT-EXP-007,P1
+AGT-001,Ten-step controlled tool pipeline,Controlled agent,S3,nova-agent executor per ARCHITECTURE section 4.1,AT-AGT-001,P0
+AGT-002,Versioned tool registry with JSON Schema,Controlled agent,S3,Closed set compiled into binary,AT-AGT-002,P0
+AGT-003,Deterministic bilingual intent routing before LLM routing,Controlled agent,S1,Pattern table EN AR,AT-AGT-003,P0
+AGT-004,Grammar or schema constrained tool-call generation,Controlled agent,S2,GBNF or json_schema response_format (verify support),AT-AGT-004,P1
+AGT-005,Strict schema validation rejecting unknown fields and oversized inputs,Controlled agent,S3,jsonschema crate additionalProperties false,AT-AGT-005,P0
+AGT-006,Policy engine authorizes every tool call with taint awareness,Controlled agent,S4,nova-policy authorize,AT-AGT-006,P0
+AGT-007,Approval bound to action hash and nonce with expiry; native dialog for high risk,Controlled agent,S4,Approval protocol SECURITY section 3,AT-AGT-007,P0
+AGT-008,Post-execution result verification,Controlled agent,S3,Per-tool verifier,AT-AGT-008,P0
+AGT-009,Response grounding: narration verified against tool results,Controlled agent,S3,Numeric and path matching; template fallback,AT-AGT-009,P0
+AGT-010,"Timeouts, cancellation, step cap and resource limits",Controlled agent,S3,Cancellation tokens; max 6 steps,AT-AGT-010,P0
+AGT-011,No shell or PowerShell execution tool and no arbitrary command path,Controlled agent,S4,Code audit and static test for process spawns,AT-AGT-011,P0
+AGT-012,Optional MCP integration disabled by default with stdio allowlist and pinned hashes,Controlled agent,S4,P2 feature flag; per-tool permissions; schema hash,AT-AGT-012,P2
+AGT-013,Degraded guided-form mode when model fails structured output,Controlled agent,S1,Two validation failures then forms,AT-AGT-013,P1
+SEC-001,Least privilege: no admin needed; no elevation prompts,Security,S3,Manifest asInvoker,AT-SEC-001,P0
+SEC-002,Ten permission classes enforced in Rust backend independent of UI,Security,S4,nova-policy capability tokens,AT-SEC-002,P0
+SEC-003,Tauri capabilities limited to application commands,Security,S4,Capability lint in CI,AT-SEC-003,P0
+SEC-004,Localhost-only authenticated engine API,Security,S4,See ENG-002,AT-SEC-004,P0
+SEC-005,Hash-chained audit log with verification,Security,S3,nova-audit,AT-SEC-005,P0
+SEC-006,Secure download verification for engines and models,Security,S4,Hash plus signed manifest plus host allowlist,AT-SEC-006,P0
+SEC-007,Symlink and junction protection,Security,S4,Reparse-point checks in PathGuard,AT-SEC-007,P0
+SEC-008,Confirmation required for destructive actions,Security,S3,Native dialog; plan hash,AT-SEC-008,P0
+SEC-009,Prompt-injection regression suite in CI,Security,S4,tests/security/injection corpus EN AR,AT-SEC-009,P1
+SEC-010,"Dependency audit, license check, SBOM and pinned CI actions",Security,S3,cargo-deny cargo-audit npm audit CycloneDX,AT-SEC-010,P1
+SEC-011,Log redaction of secrets and sensitive content,Security,S3,Redaction layer in tracing,AT-SEC-011,P0
+SEC-012,Signed application updates with approval,Security,S4,tauri updater signature; manual approval,AT-SEC-012,P1
+SEC-013,"Fuzzing of GGUF parser, URL validator, path guard and archive reader",Security,S4,cargo-fuzz targets in CI nightly,AT-SEC-013,P1
+SEC-014,Secrets stored only in Windows Credential Manager,Security,S3,keyring crate,AT-SEC-014,P1
+SEC-015,Release artifacts code-signed with documented verification,Security,S3,Authenticode signing in release workflow,AT-SEC-015,P1
+PRF-001,Memory footprint targets for idle and loaded states recorded,Performance,S0,GetProcessMemoryInfo sampling,AT-PRF-001,P0
+PRF-002,Token throughput measured with reproducible method,Performance,S0,Benchmark harness,AT-PRF-002,P1
+PRF-003,Benchmark reproducibility and recorded fingerprints,Performance,S0,JSON results with fingerprints,AT-PRF-003,P1
+PRF-004,UI responsiveness during generation,Performance,S0,Main thread task budget; offload to workers,AT-PRF-004,P0
+PRF-005,Model load time measurement cold and warm,Performance,S0,Timestamps around health transitions,AT-PRF-005,P1
+PRF-006,Performance regression gate,Performance,S0,Baselines per fingerprint; CI or manual gate,AT-PRF-006,P1

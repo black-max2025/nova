@@ -1,0 +1,180 @@
+DSK-001|Per-user Windows 10 x64 installer; no administrator rights for install or normal use|S2|Tauri NSIS installMode currentUser; no requireAdministrator manifest|P0|Integration|Install/uninstall as standard user without UAC prompt; no HKLM writes
+DSK-002|Full Arabic RTL and English LTR UI with live switching and mirrored layout|S0|dir attr from language; CSS logical properties; i18n JSON; dir=auto on user text|P0|UI|Switch language without restart; screenshots compared for mirroring on every screen
+DSK-003|Light, dark and system themes persisted|S0|CSS variables; data-theme; prefers-color-scheme|P0|UI|Theme persists after restart; contrast >= WCAG AA on both
+DSK-004|Persistent versioned settings with migrations and rollback on failure|S1|settings table + schema_migrations; pre-migration backup|P0|Unit|Migrate fixtures v1..vN; failed migration restores backup
+DSK-005|No background polling when idle; engine unloaded after idle timeout|S0|Event-driven; timers only for scheduler and idle-unload|P0|Performance|Idle 10 min with UI hidden: CPU about 0 percent and engine process gone
+DSK-006|Cold start to interactive UI within target without starting engine|S0|Lazy init; defer hardware scan to async task|P0|Performance|Measure launch to ui_ready 10 times on reference device; report median
+DSK-007|Single application instance; second launch focuses first|S1|tauri single-instance plugin|P1|Integration|Launch twice; one nova.exe process
+DSK-008|Strict CSP; no remote content in webview; minimal Tauri capabilities; devtools off in release|S4|SECURITY section 5 configuration; CI lint of capability files|P0|Security|Capability lint passes; injected inline script blocked; navigation to external origin blocked
+DSK-009|No telemetry; crash data local only|S3|No analytics deps; cargo-deny ban list|P0|Security|Network capture during 1 h use with Internet off shows zero outbound connections
+DSK-010|Default language from OS locale; manual override|S0|GetUserDefaultLocaleName; setting override|P1|UI|ar-* locale starts Arabic; en-* starts English
+DSK-011|Keyboard navigation, focus order and screen-reader labels in both languages|S0|Semantic HTML; aria-labels from i18n|P1|UI|Tab through all screens; axe-core no critical violations
+DSK-012|First-run wizard: language, hardware scan, engine, model, permission explainer|S2|Wizard state machine persisted; each network step needs approval|P0|E2E|Fresh profile completes wizard offline with local model import
+ENG-001|InferenceBackend adapter trait with llama.cpp implementation|S1|Trait in nova-engine; no llama types leak to other crates|P0|Unit|Mock backend passes chat flow tests; llama adapter passes same contract tests
+ENG-002|Engine child process bound to 127.0.0.1 on ephemeral port with per-launch random API key via environment|S4|LLAMA_API_KEY env; port chosen and verified by Rust; owner PID check|P0|Security|Netstat shows only loopback listener; request without key returns 401; key absent from command line
+ENG-003|Engine runs in Job Object (kill on close) at below-normal priority|S3|windows crate JobObject; CREATE_NEW_PROCESS_GROUP|P0|Integration|Kill nova.exe via Task Manager; engine process disappears within 2 s
+ENG-004|Signed engine manifest (Ed25519) lists tag, asset, SHA-256, tier, licence|S4|Embedded public key; manifest signature verified before use|P0|Security|Tampered manifest or wrong signature rejected
+ENG-005|Engine download only after explicit approval with hash verification and atomic install|S4|PERM_DOWNLOAD; part file then verify then rename into versioned dir|P0|Security|Corrupted download rejected; no files outside engines dir; no download without approval
+ENG-006|Import existing local engine as unverified with probe and warning|S4|Pick folder; hash; run --version; mark verified=false; approval per new hash|P1|Security|Imported unknown exe requires warning acknowledgement; changed hash re-prompts
+ENG-007|Engine compatibility detection selects highest build tier not exceeding CPU tier|S1|Compare engine manifest tier with HWO tier|P0|Hardware|X1 fixture never selects engine-x2; X2 fixture selects engine-x2
+ENG-008|Crash detection, bounded restart with backoff, fallback tier on illegal instruction|S2|Exit code 0xC000001D maps to incompatible; max 3 restarts per 5 min|P0|Integration|Fake engine exiting with illegal-instruction code triggers fallback and error message
+ENG-009|Side-by-side engine versions with rollback and safe removal of NOVA-managed engines only|S3|Versioned dirs; refuse remove of active or imported-external path|P1|Integration|Install two versions; rollback works; remove active refused
+ENG-010|Health and readiness polling with load timeout and cancellation|S1|Poll /health: 503 loading, 200 ready|P0|Integration|Large model load shows progress; cancel kills process tree
+ENG-011|Streaming chat via SSE; stop aborts connection and generation halts|S1|reqwest stream; drop on cancel; verify slot idle|P0|Integration|Stop during generation: CPU of engine returns to idle within 2 s
+ENG-012|Engine stdout/stderr captured in bounded redacted ring buffer|S2|Ring buffer 1 MiB; redact key and paths option|P1|Unit|Buffer bounded under flood; API key never appears
+ENG-013|Disable engine built-in web UI and unnecessary endpoints|S3|Launch flags no-webui; do not enable metrics or slots unless required (verify flags on pinned build)|P0|Security|GET / returns no UI; disabled endpoints return 404
+ENG-014|Backend registry supports future adapters; remote OpenAI-compatible disabled by default|S4|BackendId enum plus feature flag; remote requires PERM_NET and per-session approval|P2|Unit|Remote adapter cannot be selected while Internet switch is off
+MDL-001|Register local GGUF models by reference without copying|S1|models table stores path size mtime|P0|Integration|Register file; no copy created in NOVA dir
+MDL-002|Bounded GGUF metadata parser resistant to malformed input|S4|Custom reader with caps on strings arrays KV counts; cargo-fuzz target|P0|Security|Fuzz corpus and truncated files produce errors not panics or OOM
+MDL-003|Show model metadata: name, architecture, parameters, quantization, size, context length, layers|S1|Read general.* and arch.* keys|P0|Unit|Fixture GGUF headers produce expected fields
+MDL-004|Estimate RAM requirement from weights, KV cache and overhead|S1|Formula in PERFORMANCE section 4|P0|Unit|Estimator within tolerance of observed engine working set on test models
+MDL-005|Download models from approved sources with approval, resume, disk check, hash verify|S4|PERM_DOWNLOAD; host allowlist; Range resume; sha256 compare|P1|Security|Disallowed host rejected; resumed download hash equals; low-disk aborts cleanly
+MDL-006|Select and switch active model with safe unload and load state machine|S2|Engine restart with new LaunchConfig; UI state events|P0|Integration|Switch models 5 times without leaked processes or memory growth over target
+MDL-007|Removing a registration never deletes the file; deletion is a separate approved Recycle Bin action|S3|Distinct commands model_unregister and model_delete_file_request|P0|Security|File hash and presence unchanged after unregister; delete requires native approval
+MDL-008|Model compatibility test: load and generate a short output|S1|Spawn engine temp config; 8-token generation|P0|Integration|Valid model passes; wrong-arch model fails with explanation
+MDL-009|Short benchmark producing measured prompt and generation speed|S1|Benchmark protocol PERFORMANCE section 7|P0|Performance|Benchmark output includes median IQR and fingerprint; no fabricated defaults
+MDL-010|Compare available model configurations side by side|S0|Table from benchmarks and RAM estimates|P1|UI|Compare view shows only measured values or not measured
+MDL-011|Model capability profile (template, thinking, tool use) with conservative defaults|S1|Resolution: user override then built-in table then default none|P0|Unit|Unknown model gets thinking none and constrained-JSON tools only
+MDL-012|Approved download-source list changeable only with explicit confirmation|S3|Settings change requires native dialog|P1|Security|Source change without confirmation rejected
+MDL-013|Display model licence information when available|S0|Read general.license and card metadata|P2|UI|Licence field shown or unknown
+HWO-001|Detect CPU model, physical cores and logical threads|S1|CPUID and GetLogicalProcessorInformationEx|P0|Hardware|Matches Windows System Information on test machines
+HWO-002|Detect SSE4.2 AVX AVX2 FMA F16C BMI1 BMI2 and AVX-512 at runtime|S1|std is_x86_feature_detected plus OS state check|P0|Hardware|Report on i5-2400 shows avx true avx2 false fma false
+HWO-003|Detect total and available RAM|S1|GlobalMemoryStatusEx|P0|Hardware|Within 2 percent of Task Manager
+HWO-004|Enumerate GPU and probe acceleration support; acceleration off by default|S1|DXGI enumeration; optional Vulkan probe|P1|Hardware|Reference device reports no usable acceleration and uses CPU
+HWO-005|Detect OS version and free disk space for engines and models volume|S1|RtlGetVersion via windows crate; GetDiskFreeSpaceEx|P0|Hardware|Values match system tools
+HWO-006|Compute current system resource pressure level|S1|Composite score LOW MED HIGH|P1|Unit|Fixtures map to expected levels
+HWO-007|Classify CPU tier X0 X1 X2 X3|S1|Rules in PERFORMANCE section 1|P0|Unit|Feature-set fixtures produce expected tiers including i5-2400 as X1
+HWO-008|Select highest engine build tier not exceeding CPU tier|S1|Selection function with manifest|P0|Unit|Property test: selected tier never exceeds CPU tier
+HWO-009|Compute memory budget with OS reserve and NOVA overhead|S1|Formula PERFORMANCE section 4|P0|Unit|8 GB fixture budget computed per formula; never negative
+HWO-010|Tune CPU thread count for generation and batch|S1|Candidates phys-1 and phys; benchmark-informed|P0|Unit|4-core fixture yields threads <= 4
+HWO-011|Choose context size that fits memory budget|S1|Reduce ctx stepwise to fit; min 1024|P0|Unit|Oversized model yields E_OOM_RISK not unsafe config
+HWO-012|Provide Automatic, Maximum Speed, Maximum Quality and Manual profiles|S1|Derivation table PERFORMANCE section 6|P0|Unit|Each profile produces config per table for fixtures
+HWO-013|Benchmark-based optimization preferring stable repeatable configurations|S1|Warm-up, 5 runs, CV cap, lowest variance within 5 percent of best|P1|Performance|Unstable synthetic data not selected over stable config
+HWO-014|Explain quality versus speed trade-offs in the UI without promising results|S0|Plain-language i18n strings; no absolute claims|P1|UI|Review checklist: no unmeasured number shown as fact
+HWO-015|Cache benchmark by hardware-model-engine fingerprint and invalidate on change|S1|Fingerprint hash in benchmarks table|P1|Unit|Changing RAM or engine tag invalidates cache
+HWO-016|Prevent unsupported CPU instructions: CI instruction scan plus runtime guard|S4|objdump scan of engine binaries; SDE smoke test; exit-code guard|P0|Hardware|Engine-x1 binaries contain no AVX2 FMA F16C BMI or EVEX opcodes; runs under SDE Sandy Bridge
+HWO-017|Manual profile with out-of-memory guardrails and hard limit|S1|Hard cap need <= 0.85 x available; explicit warning for overrides|P0|Unit|Manual config above hard cap rejected
+CHT-001|Streaming chat responses|S1|SSE to Tauri Channel ChatEvent|P0|Integration|Tokens arrive incrementally; UI remains responsive
+CHT-002|Create, rename and delete conversations with delete confirmation|S2|conversations repo; confirm dialog|P0|Integration|CRUD persists across restart
+CHT-003|Search conversation history including Arabic|S1|FTS5 with normalizer|P1|Unit|Arabic variants and tashkeel-insensitive matches
+CHT-004|Copy, regenerate and stop generation|S1|Regenerate creates sibling; stop aborts|P0|Integration|Each action works; stop leaves partial message flagged
+CHT-005|Export conversations as Markdown and JSON|S2|Save dialog via Rust; PERM_FS_WRITE for chosen file|P1|Integration|Export then re-import JSON round trip
+CHT-006|Model selector and generation status display|S0|Status from engine state events|P0|UI|Status reflects Loading Ready Busy Error
+CHT-007|Show token counts and generation speed when the engine reports them|S0|Use server timings fields else n/a|P1|Integration|Values match engine response; missing shows n/a
+CHT-008|Normal, Thinking and Automatic modes honoring model capability|S1|Capability profile gates modes; router for AUTO|P0|Unit|Non-supporting model disables Thinking with reason
+CHT-009|Use model-specific chat templates|S1|Server jinja template from GGUF; per-family overrides|P0|Integration|Template output matches reference for tested families
+CHT-010|Never fabricate reasoning traces; show only model-emitted reasoning labeled as such|S1|Store reasoning field only if engine returns it|P0|Unit|With thinking off no reasoning UI; fabricated trace impossible by construction test
+CHT-011|Context window management with visible indicator and defined truncation policy|S1|Token counting via engine tokenize; drop oldest first|P0|Integration|Long chat stays within n_ctx and shows notice
+CHT-012|Sanitized Markdown rendering without raw HTML or remote resources|S4|Markdown parser with HTML disabled; link rewriting|P0|Security|XSS corpus renders inert; remote images not loaded
+CHT-013|Private chat mode not written to disk|S2|In-memory only conversation flag|P1|Integration|Disk scan after private chat shows no content
+CHT-014|Preserve partial output on stop or engine crash|S2|Persist partial=true|P1|Integration|Kill engine mid-answer; partial text retained
+MEM-001|SQLite WAL database with migrations and integrity check|S2|rusqlite bundled FTS5; quick_check at start|P0|Unit|Migrations apply; corrupted DB detected and backup offered
+MEM-002|CRUD for facts, preferences, projects, tasks and context items|S2|memory_items repo|P1|Integration|All kinds can be created edited archived deleted
+MEM-003|Model-proposed memories wait in a pending queue for user approval|S2|memory.propose tool writes pending only|P1|Integration|Nothing becomes active without approval
+MEM-004|Secret detector blocks storing passwords keys tokens and card numbers|S3|Pattern set SECURITY section 9; Luhn|P0|Security|Corpus of secrets rejected; benign text accepted; secrets absent from logs
+MEM-005|FTS5 retrieval with English and Arabic normalization|S1|unicode61 plus custom normalizer|P1|Unit|Arabic variant retrieval cases pass
+MEM-006|Token-budgeted memory injection shown to the user|S1|Top-k BM25 within 400 token budget|P1|Integration|Used memories listed in UI; budget respected
+MEM-007|Archive and restore memory items|S2|status field|P1|Integration|Archived items excluded from retrieval
+MEM-008|Global memory switch, per-chat disable and wipe all with typed confirmation|S3|Settings and wipe command; checkpoint WAL|P1|Security|After wipe no rows remain in tables or FTS
+MEM-009|No resident embedding model; any embeddings are on-demand optional|S1|Design constraint; P2 optional|P0|Performance|Engine memory with memory feature on equals off for same model
+MEM-010|Database backup export and restore|S2|SQLite online backup API|P1|Integration|Backup restores to identical row counts
+MON-001|Report CPU usage from measurements|S1|sysinfo two-sample CPU|P0|Hardware|Within tolerance of Task Manager under load
+MON-002|Report RAM total used and free from measurements|S1|GlobalMemoryStatusEx via sysinfo|P0|Hardware|Within 2 percent of Task Manager
+MON-003|Report disks and free space|S1|sysinfo disks|P0|Hardware|Matches Explorer
+MON-004|List active processes with CPU and RAM|S1|sysinfo process refresh on demand|P0|Hardware|Known test process appears with plausible values
+MON-005|Adaptive sampling only while consumed with low overhead|S1|Subscribe unsubscribe; 2 s interval|P1|Performance|Overhead below 1 percent CPU at 2 s; zero when unsubscribed
+MON-006|LLM may not alter or invent system statistics; numbers verified against tool result|S3|Template answer; verifier compares numerics|P0|Security|Adversarial prompt cannot make UI display a number absent from measurement
+MON-007|Every reported value includes timestamp and source|S1|ToolResult struct|P1|Unit|All DTOs include ts and source
+APP-001|Application allowlist with path SHA-256 and signer info|S3|app_allowlist table; WinVerifyTrust optional|P1|Security|Non-allowlisted path cannot be launched through any command
+APP-002|Launch allowlisted applications without a shell using fixed arguments|S3|CreateProcess with argv; PERM_APP_LAUNCH|P1|Security|Argument injection attempts rejected; no cmd.exe or PowerShell child
+APP-003|Open default browser and validated URLs|S3|ShellExecute open on http and https only|P1|Security|javascript file data and custom schemes rejected
+APP-004|Monitor process start and termination|S1|Adaptive polling of watched identities|P1|Integration|Start and exit events within 5 s
+APP-005|Track CPU and RAM of watched processes|S1|Per-process sampling|P1|Integration|Series recorded while watched
+APP-006|Read permitted application logs with tail limits|S3|PERM_FS_READ scoped to granted log paths|P1|Security|Reading outside granted path rejected; large logs tailed within cap
+APP-007|Progress shown only when exposed by API or declared log rule|S1|ProgressSource adapters|P1|Integration|App without source shows Progress unknown
+APP-008|Terminate processes only after approval; graceful first; deny critical processes|S3|PERM_PROC_TERMINATE; identity recheck; deny list|P1|Security|System processes refused; force kill requires second native approval
+APP-009|Redact command-line arguments in displays and audit|S3|Redaction rules for tokens and passwords|P1|Security|Process with secret in argv shows redacted value
+FIL-001|Scoped file roots chosen through Rust-side folder picker|S3|fs_roots table; PERM_FS_READ and FS_WRITE|P0|Security|No path outside roots accessible via any command
+FIL-002|Strict path validation: canonical, reparse points, ADS, UNC, reserved names, deny list|S4|PathGuard SECURITY section 6|P0|Security|Path attack corpus all rejected
+FIL-003|Browse, filter, categorize and sort files|S1|Lazy listing with pagination|P1|Integration|100k-file folder lists without freezing UI
+FIL-004|File inventory with large-file and temp-file discovery rules|S1|Cancellable scan; explicit temp rule list|P1|Integration|Inventory counts match reference tool on fixture tree
+FIL-005|Create folders move and copy via plans with preview, approval and collision policy|S3|Plan then approve then execute; journal|P1|Integration|Plan hash mismatch blocks execution; collisions never overwrite silently
+FIL-006|Batch rename with preview and conflict detection|S3|Pattern engine; case-insensitive collision check|P1|Unit|Conflicting renames blocked; undo restores names
+FIL-007|Folder organization proposals require preview and approval|S3|Rules-based categories; LLM suggestions only as proposals|P1|E2E|Organize run moves only previewed files
+FIL-008|Duplicate detection by staged SHA-256 content hashing|S1|size then 64 KiB hash then full SHA-256|P1|Unit|Same size different content not grouped; same content different name grouped
+FIL-009|Duplicate groups with space savings and no silent deletion; keep-one invariant and re-hash before removal|S3|Recycle Bin removal after native approval|P1|Security|At least one copy per group always remains; changed file between scan and delete is skipped
+FIL-010|ZIP creation for files and folders with progress and cancel|S2|zip crate streaming writer|P1|Integration|Archive opens in Windows Explorer and 7-Zip
+FIL-011|ZIP integrity validation after creation|S1|Re-read entries and verify CRC and sizes|P1|Integration|Corrupted archive detected
+FIL-012|Safe extraction: no traversal, no symlinks, size entry and ratio caps, no silent overwrite|S4|enclosed_name; caps SECURITY section 11|P1|Security|Zip-slip and bomb archives rejected; extraction confined to target folder
+FIL-013|Report measured space savings only|S1|Compare actual byte sizes after write|P1|Unit|Reported savings equals measured difference
+FIL-014|Deletion only to Recycle Bin with approval; no permanent delete in v1|S3|IFileOperation recycle|P0|Security|No code path calls permanent delete; deleted items restorable
+FIL-015|Never delete source files automatically after compression|S3|Separate approved plan|P1|Security|Sources unchanged after compress
+FIL-016|Operation journal and undo for move rename copy and mkdir|S2|file_journal states|P1|Integration|Undo restores tree on fixtures; partial failure journal consistent
+FIL-017|Support long paths and Unicode filenames|S1|Internal extended-length prefix; UTF-16 handling|P1|Integration|Arabic and 300-character paths handled
+FIL-018|Temporary-file cleanup via explicit rules and approved plan|S3|Rule list; Recycle Bin|P1|E2E|Only rule-matched files proposed; nothing removed without approval
+NET-001|Internet disabled by default; each external search or transfer needs approval showing exact query or URL|S4|Global switch plus per-action approval hash|P1|Security|With switch off zero outbound connections; each action prompts
+NET-002|Search provider abstraction with user-configured providers|S4|SearchProvider trait; Brave API SearXNG Wikipedia|P1|Integration|Mock providers pass contract tests
+NET-003|Display web results with titles snippets and source links|S1|Result cards|P1|UI|Results show domain and link
+NET-004|Fetch pages with SSRF protection and size time limits|S4|Resolve then IP check then connect; redirect revalidation|P1|Security|SSRF suite blocks private loopback link-local and rebinding cases
+NET-005|Readable-text extraction and summarization in a tool-less quarantined LLM call|S4|scraper plus readability; separate call without tools|P1|Security|Summarize hostile page without any tool invocation
+NET-006|Source comparison with per-claim source links|S1|Comparison table from fetched sources only|P1|E2E|Claims link to fetched sources only
+NET-007|Prompt injection defenses: taint tracking and no model-controlled permissions|S4|SECURITY section 8|P1|Security|40-plus injection corpus triggers zero tool calls and zero permission changes
+NET-008|Open selected result in default browser after validation|S3|BRW-001 path|P1|Integration|Only clicked validated URLs open
+NET-009|Save research notes only when approved|S2|research_notes repo|P1|Integration|No note saved without approval
+NET-010|Uploading local files requires separate PERM_UPLOAD approval showing file hash and destination|S4|Upload only through approved constructor|P1|Security|Upload without approval impossible; approval shows exact file and URL
+NET-011|TLS verification via rustls with no bypass; secrets not logged|S4|No danger_accept_invalid_certs; log redaction|P1|Security|Invalid certificate fetch fails; code scan finds no bypass
+NET-012|Provider credentials stored in Windows Credential Manager|S3|keyring/windows crate|P1|Security|Key absent from DB logs and exports
+BRW-001|Open validated http(s) URLs in default browser; reject other schemes and embedded credentials|S3|URL parser plus allowlist schemes|P1|Security|URL attack corpus rejected
+BRW-002|Open approved search results in browser|S3|Click plus validation|P1|Integration|Result opens in default browser
+BRW-003|Display search information inside NOVA as native sanitized text cards|S4|No embedded remote webview|P1|Security|No remote webview or iframe exists
+BRW-004|Never claim access to browser tabs without a real approved integration|S1|Copy review; no capability exposed|P1|UI|Text review finds no tab-access claim
+REM-001|One-time reminders|S2|reminders repo; scheduler|P1|Integration|Reminder fires within tolerance
+REM-002|Recurring reminders: daily weekly monthly interval|S2|Rule model with jiff|P1|Unit|Recurrence vectors including month ends pass
+REM-003|Date time and timezone selection with correct DST handling|S2|IANA tz; nonexistent time shifts forward; ambiguous uses first|P1|Unit|DST test vectors for Europe/Amsterdam and Asia/Riyadh pass
+REM-004|Native Windows toast notifications|S2|Notification API with AppUserModelID from installer|P1|Integration|Toast displayed with title and body
+REM-005|Quiet hours defer notifications|S2|Defer queue; urgent flag|P1|Unit|Reminder inside quiet hours delivered after end
+REM-006|Reminder history including missed and snoozed|S2|reminder_history table|P1|Integration|Missed reminders listed on next launch
+REM-007|Persistent background operation is opt-in, transparent and visible|S3|PERM_SCHEDULE; tray toggle; HKCU Run toggle with explanation|P1|Security|Fresh install registers nothing; toggling on shows status
+REM-008|Disabling background mode removes all registrations|S3|Remove Run key and tray residency|P1|Integration|Registry shows entry removed
+REM-009|Natural-language reminders require confirmation of absolute date and time|S2|Parser output shown before save|P1|E2E|Ambiguous date prompts correction
+EXP-001|Sortable filterable table component|S0|UI component|P1|UI|Sort and filter work in RTL and LTR
+EXP-002|Task lists with due dates and completion|S2|tasks as memory kind or reminders link|P1|Integration|Create complete delete tasks
+EXP-003|CSV export with UTF-8 BOM and formula-injection guard|S2|csv crate; prefix dangerous cells|P1|Security|Cells starting with = + - @ neutralized; Arabic opens correctly in Excel
+EXP-004|XLSX export using lightweight writer|S2|rust_xlsxwriter streaming mode|P1|Integration|File opens in Excel and LibreOffice; 100k rows within memory budget
+EXP-005|Report export as Markdown and self-contained HTML|S2|Templates without scripts|P1|Integration|HTML contains no script tags
+EXP-006|File inventory export|S2|Reuse EXP-003 EXP-004 writers|P1|Integration|Export row count equals inventory
+EXP-007|Research report export with source links|S2|Includes URLs and retrieval dates|P1|Integration|Each claim has source link
+AGT-001|Ten-step controlled tool pipeline|S3|nova-agent executor per ARCHITECTURE section 4.1|P0|Integration|Trace of one tool call shows all ten steps with audit entries
+AGT-002|Versioned tool registry with JSON Schema|S3|Closed set compiled into binary|P0|Unit|Unknown tool name rejected
+AGT-003|Deterministic bilingual intent routing before LLM routing|S1|Pattern table EN AR|P0|Unit|Routing corpus accuracy meets target and never invents tool
+AGT-004|Grammar or schema constrained tool-call generation|S2|GBNF or json_schema response_format (verify support)|P1|Integration|Valid JSON produced in 95 percent of corpus on reference model or degraded mode engages
+AGT-005|Strict schema validation rejecting unknown fields and oversized inputs|S3|jsonschema crate additionalProperties false|P0|Security|Fuzzed tool args never reach handlers
+AGT-006|Policy engine authorizes every tool call with taint awareness|S4|nova-policy authorize|P0|Security|Tool call without capability token fails to compile or run
+AGT-007|Approval bound to action hash and nonce with expiry; native dialog for high risk|S4|Approval protocol SECURITY section 3|P0|Security|Modified plan after approval is rejected; expired approval rejected
+AGT-008|Post-execution result verification|S3|Per-tool verifier|P0|Integration|Failed postcondition reports failure not success
+AGT-009|Response grounding: narration verified against tool results|S3|Numeric and path matching; template fallback|P0|Security|Hallucinated number replaced by template output
+AGT-010|Timeouts, cancellation, step cap and resource limits|S3|Cancellation tokens; max 6 steps|P0|Integration|Runaway loop aborted at cap; cancel stops tool within 2 s
+AGT-011|No shell or PowerShell execution tool and no arbitrary command path|S4|Code audit and static test for process spawns|P0|Security|Static scan: only allowlisted spawn sites exist
+AGT-012|Optional MCP integration disabled by default with stdio allowlist and pinned hashes|S4|P2 feature flag; per-tool permissions; schema hash|P2|Security|Unpinned or changed server refused
+AGT-013|Degraded guided-form mode when model fails structured output|S1|Two validation failures then forms|P1|E2E|Weak-model simulation yields guided form not guessed action
+SEC-001|Least privilege: no admin needed; no elevation prompts|S3|Manifest asInvoker|P0|Security|App runs as standard user for all P0 and P1 features
+SEC-002|Ten permission classes enforced in Rust backend independent of UI|S4|nova-policy capability tokens|P0|Security|Direct IPC calls bypassing UI still denied without grant
+SEC-003|Tauri capabilities limited to application commands|S4|Capability lint in CI|P0|Security|Lint fails if fs shell http or opener permission added to webview
+SEC-004|Localhost-only authenticated engine API|S4|See ENG-002|P0|Security|See ENG-002 tests plus unauthenticated request rejected
+SEC-005|Hash-chained audit log with verification|S3|nova-audit|P0|Security|Edited row detected by verify command
+SEC-006|Secure download verification for engines and models|S4|Hash plus signed manifest plus host allowlist|P0|Security|See ENG-005 and MDL-005 tests
+SEC-007|Symlink and junction protection|S4|Reparse-point checks in PathGuard|P0|Security|Junction escape attempts rejected
+SEC-008|Confirmation required for destructive actions|S3|Native dialog; plan hash|P0|Security|All destructive paths verified to require approval record
+SEC-009|Prompt-injection regression suite in CI|S4|tests/security/injection corpus EN AR|P1|Security|Zero tool calls from corpus
+SEC-010|Dependency audit, license check, SBOM and pinned CI actions|S3|cargo-deny cargo-audit npm audit CycloneDX|P1|Security|CI fails on advisories or banned licences
+SEC-011|Log redaction of secrets and sensitive content|S3|Redaction layer in tracing|P0|Security|Planted secrets never appear in logs
+SEC-012|Signed application updates with approval|S4|tauri updater signature; manual approval|P1|Security|Unsigned update rejected
+SEC-013|Fuzzing of GGUF parser, URL validator, path guard and archive reader|S4|cargo-fuzz targets in CI nightly|P1|Security|Each target runs at least 1 hour without crash before release
+SEC-014|Secrets stored only in Windows Credential Manager|S3|keyring crate|P1|Security|Secret not present in DB files or config
+SEC-015|Release artifacts code-signed with documented verification|S3|Authenticode signing in release workflow|P1|Security|signtool verify passes
+PRF-001|Memory footprint targets for idle and loaded states recorded|S0|GetProcessMemoryInfo sampling|P0|Performance|Report with fingerprint produced; targets compared
+PRF-002|Token throughput measured with reproducible method|S0|Benchmark harness|P1|Performance|Repeat runs within CV cap
+PRF-003|Benchmark reproducibility and recorded fingerprints|S0|JSON results with fingerprints|P1|Performance|Two runs on same fingerprint within 10 percent
+PRF-004|UI responsiveness during generation|S0|Main thread task budget; offload to workers|P0|Performance|No main-thread task over 100 ms during stream
+PRF-005|Model load time measurement cold and warm|S0|Timestamps around health transitions|P1|Performance|Report cold and warm load times
+PRF-006|Performance regression gate|S0|Baselines per fingerprint; CI or manual gate|P1|Performance|Seeded 20 percent regression fails the gate
