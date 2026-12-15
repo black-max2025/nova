@@ -12,57 +12,57 @@ DSK-010,P1,not started,not run,
 DSK-011,P1,not started,not run,
 DSK-012,P0,not started,not run,
 ENG-001,P0,not started,not run,
-ENG-002,P0,not started,not run,
-ENG-003,P0,not started,not run,
+ENG-002,P0,core implemented,passed (Windows+Linux CI),"nova-engine supervisor tests (loopback only, key via env not argv). CI run 49672461590 (windows) + 49672461545 (ci Linux+Windows) at 5ed6d44: all listed crate tests passed; headless core, UI not yet built"
+ENG-003,P0,core implemented,partial,Job Object kill-on-close/below-normal priority implemented; supervisor tests ran on Windows CI but no dedicated assertion of job/priority yet
 ENG-004,P0,not started,not run,
 ENG-005,P0,not started,not run,
 ENG-006,P1,not started,not run,
-ENG-007,P0,not started,not run,
-ENG-008,P0,not started,not run,
+ENG-007,P0,core implemented,passed (Windows+Linux CI),"select_engine_tier + engine_import tier<=CPU check; nova-hw/nova-core tests. CI run 49672461590 (windows) + 49672461545 (ci Linux+Windows) at 5ed6d44: all listed crate tests passed; headless core, UI not yet built"
+ENG-008,P0,partial,partial,crash detection via engine_status tested; backoff restart and illegal-instruction fallback not implemented
 ENG-009,P1,not started,not run,
-ENG-010,P0,not started,not run,
-ENG-011,P0,not started,not run,
-ENG-012,P1,not started,not run,
-ENG-013,P0,not started,not run,
+ENG-010,P0,core implemented,passed (Windows+Linux CI),"/health polling with load timeout; supervisor tests. CI run 49672461590 (windows) + 49672461545 (ci Linux+Windows) at 5ed6d44: all listed crate tests passed; headless core, UI not yet built"
+ENG-011,P0,core implemented,passed (Windows+Linux CI),"SSE streaming client, stop via cancel flag, partial message kept; nova-core workflow tests against mock server (NOT the real llama.cpp yet)"
+ENG-012,P1,partial,partial,stderr tail ring buffer exists; 1 MiB bound/redaction option not verified
+ENG-013,P0,core implemented,passed (Windows+Linux CI),--no-webui and --parallel 1 asserted via mock ARGV capture
 ENG-014,P2,not started,not run,
-MDL-001,P0,not started,not run,
-MDL-002,P0,not started,not run,
-MDL-003,P0,not started,not run,
-MDL-004,P0,not started,not run,
+MDL-001,P0,core implemented,passed (Windows+Linux CI),"registered by reference in nova-db/nova-core; CI run 49672461590 (windows) + 49672461545 (ci Linux+Windows) at 5ed6d44: all listed crate tests passed; headless core, UI not yet built"
+MDL-002,P0,core implemented,passed (Windows+Linux CI),nova-models bounded parser + hostile corpus tests (6 tests)
+MDL-003,P0,core implemented,passed (Windows+Linux CI),ModelInfo via inspect(); no UI yet
+MDL-004,P0,core implemented,passed (Windows+Linux CI),kv_cache_bytes/estimate_need/fit with fixtures
 MDL-005,P1,not started,not run,
-MDL-006,P0,not started,not run,
-MDL-007,P0,not started,not run,
+MDL-006,P0,core implemented,passed (Windows+Linux CI),model_load/unload state handling in nova-core tests (mock engine)
+MDL-007,P0,partial,partial,model_unregister never touches the file (E_CONFLICT while loaded); approved Recycle Bin delete NOT implemented (destructive ops stay disabled)
 MDL-008,P0,not started,not run,
 MDL-009,P0,not started,not run,
 MDL-010,P1,not started,not run,
 MDL-011,P0,not started,not run,
 MDL-012,P1,not started,not run,
 MDL-013,P2,not started,not run,
-HWO-001,P0,not started,not run,
-HWO-002,P0,not started,not run,
-HWO-003,P0,not started,not run,
+HWO-001,P0,core implemented,passed (Windows+Linux CI),"sysinfo-based; runner CPU is AMD EPYC, says nothing about i5-2400"
+HWO-002,P0,core implemented,partial,"feature flags detected; results only on CI runners, no real X1 hardware"
+HWO-003,P0,core implemented,passed (Windows+Linux CI),nova-hw 13 tests
 HWO-004,P1,not started,not run,
 HWO-005,P0,not started,not run,
 HWO-006,P1,not started,not run,
-HWO-007,P0,not started,not run,
-HWO-008,P0,not started,not run,
-HWO-009,P0,not started,not run,
+HWO-007,P0,core implemented,passed (fixtures; Windows+Linux CI),"i5-2400-8gb fixture classifies X1 (fixture, NOT real hardware)"
+HWO-008,P0,core implemented,passed (fixtures; Windows+Linux CI),engine tier never exceeds CPU tier
+HWO-009,P0,core implemented,passed (fixtures; Windows+Linux CI),memory_budget tests
 HWO-010,P0,not started,not run,
-HWO-011,P0,not started,not run,
+HWO-011,P0,core implemented,passed (fixtures; Windows+Linux CI),"derive_ctx with E_OOM_RISK, min 1024"
 HWO-012,P0,not started,not run,
 HWO-013,P1,not started,not run,
 HWO-014,P1,not started,not run,
 HWO-015,P1,not started,not run,
-HWO-016,P0,not started,not run,
+HWO-016,P0,partial,failing,engine-build scanner implemented; X1 engine does NOT pass the scan yet (MSVC auto-vectorizer dispatches AVX2/AVX-512 paths); runtime guard not implemented
 HWO-017,P0,not started,not run,
-CHT-001,P0,not started,not run,
+CHT-001,P0,core implemented,passed (Windows+Linux CI),chat_send streaming with persisted partial messages (mock engine); UI event channel pending
 CHT-002,P0,not started,not run,
 CHT-003,P1,not started,not run,
-CHT-004,P0,not started,not run,
+CHT-004,P0,partial,partial,stop implemented and tested; copy/regenerate not implemented
 CHT-005,P1,not started,not run,
 CHT-006,P0,not started,not run,
 CHT-007,P1,not started,not run,
-CHT-008,P0,not started,not run,
+CHT-008,P0,core implemented,passed (Windows+Linux CI),Normal/Thinking/Automatic via chat_template_kwargs; capability profile gating pending
 CHT-009,P0,not started,not run,
 CHT-010,P0,not started,not run,
 CHT-011,P0,not started,not run,

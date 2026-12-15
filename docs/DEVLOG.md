@@ -19,3 +19,8 @@ These are NOT Windows results. The Windows CI job has not run yet.
 - Cannot be done in this container: Windows build, NSIS installer, Tauri build (no WebView/Windows toolchain, no access to static.rust-lang.org for extra targets), Intel SDE, real i5-2400 measurements (blockers B1, B2).
 
 **Next:** nova-db (migrations, settings), Tauri skeleton + capability lint, nova-hw tier classification, engine-build pipeline.
+
+## 2026-12-16 — Windows CI evidence, engine X1 investigation
+- Windows CI (run 49672461590, 5ed6d44): audit 8, hw 13, policy 36, db 8, models 6, engine 8 supervisor, core 11 tests passed on Windows Server; ci (Linux+Windows) green. Artifact upload failed only because the repo artifact storage quota is exhausted (uploads now non-fatal, retention 2 days).
+- Engine X1 build is NOT verified. Findings so far: MSVC cl emits runtime-dispatched (`cmp __isa_available,5/6`) AVX2/AVX-512 auto-vectorized loops (vpmullq, vpsravd) even with /arch:AVX; `/Qvec-` is not a valid cl option; dr_flac lzcnt is guarded by upstream cpuid flag (source-verified); scanner fixed to exact BMI mnemonics (andnps false positive). Moving to the clang bundled with Visual Studio (matches the STL; the earlier standalone clang 20 failed STL1000, bypass macro removed).
+- Not claimed: real i5-2400 compatibility.
