@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/nova-types", "crates/nova-audit", "crates/nova-policy", "crates/nova-hw"]
+members = ["crates/nova-types", "crates/nova-audit", "crates/nova-policy", "crates/nova-hw", "crates/nova-db"]
 
 [workspace.package]
 version = "0.1.0"

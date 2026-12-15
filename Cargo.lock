@@ -238,6 +238,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nova-db"
+version = "0.1.0"
+dependencies = [
+ "nova-types",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "nova-hw"
 version = "0.1.0"
 dependencies = [
