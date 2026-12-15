@@ -51,7 +51,8 @@ jobs:
             -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | Tee-Object configure.log
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
+            -DCMAKE_C_FLAGS="/Qvec-" -DCMAKE_CXX_FLAGS="/Qvec- /D_USE_STD_VECTOR_ALGORITHMS=0" 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
         shell: pwsh
@@ -78,7 +79,7 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | ForEach-Object FullName
-          python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 @files 2>&1 | Tee-Object scan-report.txt
+          python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 --upstream-guarded "lzcnt:ma_dr_flac__" @files 2>&1 | Tee-Object scan-report.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Dynamic dependencies (should be system DLLs only)
         shell: pwsh

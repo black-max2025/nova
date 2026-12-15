@@ -161,6 +161,13 @@ def lib_of(obj):
     return obj.split(":")[0] if ":" in obj else obj
 
 
+UPSTREAM_GUARDED = []  # (mnemonic, symbol-regex): upstream code that checks cpuid itself before executing the instruction
+
+
+def upstream_guarded(m, sym):
+    return any(m == mn and re.search(rx, sym) for mn, rx in UPSTREAM_GUARDED)
+
+
 def summarize(findings_all, attr, allow_re):
     """findings_all: list of (addr, mnemonic, ops, why). Returns (by_obj, bad_count, allowed_count)."""
     by = collections.defaultdict(lambda: collections.Counter())
@@ -177,11 +184,14 @@ def summarize(findings_all, attr, allow_re):
             soft += 1
         elif why.startswith("guarded:"):
             guarded_n[0] += 1
+        elif upstream_guarded(m, sym):
+            guarded_n[0] += 1
+            why = "guarded:upstream"
         elif attr and allow_re.search(lib_of(obj)):
             allowed += 1
         else:
             bad += 1
-        if not why.startswith(("soft:", "guarded:")):
+        if not why.startswith(("soft:", "guarded:")) and not upstream_guarded(m, sym):
             unguarded.add(key)
     summarize.unguarded = unguarded
     return by, samples, bad, allowed, soft
@@ -286,12 +296,17 @@ def main():
     ap.add_argument("--map-dir", help="directory with <exe>.map files from the MSVC linker (/MAP)")
     ap.add_argument("--allow-obj", default=DEFAULT_ALLOW_OBJ, help="regex of libs whose findings are reported, not failed")
     ap.add_argument("--context", type=int, default=0, help="print N preceding instructions for first finding of each distinct non-CRT symbol (max 8 symbols)")
+    ap.add_argument("--upstream-guarded", action="append", default=[], metavar="MNEMONIC:SYMREGEX",
+                    help="findings of MNEMONIC in symbols matching SYMREGEX are guarded by upstream cpuid checks (reported, not failed)")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(0 if selftest() else 1)
     if a.tier != "x1":
         sys.exit("only tier x1 implemented")
+    for spec in a.upstream_guarded:
+        mn, rx = spec.split(":", 1)
+        UPSTREAM_GUARDED.append((mn, rx))
     failed = False
     allow_re = re.compile(a.allow_obj, re.I)
     for f in a.files:
