@@ -42,11 +42,16 @@ jobs:
           git -C llama.cpp rev-parse HEAD | Tee-Object engine-commit.txt
       - uses: ilammy/msvc-dev-cmd@v1
         with: { arch: x64 }
-      - name: Compiler versions (evidence)
+      - name: Select compiler (the clang that ships with this Visual Studio, matching its STL)
         shell: pwsh
         run: |
-          clang-cl --version
-          cl 2>&1 | Select-Object -First 1
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $c = Join-Path $vs "VC\Tools\Llvm\x64\bin\clang-cl.exe"
+          if (-not (Test-Path $c)) { Write-Error "VS-bundled clang-cl not found at $c"; exit 1 }
+          "CLANGCL=$c" | Out-File $env:GITHUB_ENV -Append
+          "VS: $vs"; & $c --version
+          Get-ChildItem (Join-Path $vs "VC\Tools\MSVC") | ForEach-Object Name | ForEach-Object { "MSVC toolset: $_" }
+          Select-String -Path (Join-Path $vs "VC\Tools\MSVC\*\include\yvals_core.h") -Pattern "STL1000" -Context 1,0 | Select-Object -First 1 | ForEach-Object { $_.Context.PreContext; $_.Line }
       - name: Configure (tier X1 flags)
         shell: pwsh
         run: |
@@ -57,7 +62,7 @@ jobs:
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
-            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_FLAGS="/D_USE_STD_VECTOR_ALGORITHMS=0 /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" 2>&1 | Tee-Object configure.log
+            -DCMAKE_C_COMPILER="$env:CLANGCL" -DCMAKE_CXX_COMPILER="$env:CLANGCL" -DCMAKE_C_FLAGS="/DWIN32 /D_WINDOWS" -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /EHsc /D_USE_STD_VECTOR_ALGORITHMS=0" 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
         shell: pwsh
@@ -127,7 +132,9 @@ jobs:
           Get-Content engine-manifest-x1.json
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true   # artifact storage quota can be exhausted; results are also in job logs/summary
         with:
+          retention-days: 2
           name: engine-x1-${{ env.LLAMA_TAG }}
           path: |
             engine-x1-*.zip

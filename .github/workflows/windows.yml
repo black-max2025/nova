@@ -40,6 +40,8 @@ jobs:
           if ($sk) { "### Skipped (environment limits, NOT passes)" | Out-File $env:GITHUB_STEP_SUMMARY -Append; $sk | ForEach-Object { '- ' + $_.Line } | Out-File $env:GITHUB_STEP_SUMMARY -Append }
       - uses: actions/upload-artifact@v4
         if: always()
+        continue-on-error: true   # artifact storage quota can be exhausted; results are also in job logs/summary
         with:
+          retention-days: 2
           name: windows-test-output
           path: test-output.txt
