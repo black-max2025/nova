@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | ForEach-Object FullName
-          python engine-build/scan_instructions.py --tier x1 --map-dir maps @files 2>&1 | Tee-Object scan-report.txt
+          python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 @files 2>&1 | Tee-Object scan-report.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Dynamic dependencies (should be system DLLs only)
         shell: pwsh

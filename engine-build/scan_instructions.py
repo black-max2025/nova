@@ -210,12 +210,47 @@ def selftest():
     return ok
 
 
+def print_context(path, r, attr, allow_re, n):
+    """Evidence dump: show whether a finding sits behind an ISA-availability guard (cmp [__isa_available], N)."""
+    pe = pefile.PE(path)
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    ranges, _ = code_ranges(pe)
+    base = pe.OPTIONAL_HEADER.ImageBase
+    seen, shown = set(), 0
+    for addr, m, ops, why, _raw in r["all"]:
+        if why.startswith("soft:") or shown >= 8:
+            continue
+        sym = attr.lookup(addr) if attr else None
+        key = (sym[0], sym[1]) if sym else None
+        if key in seen or (sym and allow_re.search(lib_of(sym[0]))):
+            continue
+        seen.add(key)
+        shown += 1
+        for b, e in ranges:
+            if base + b <= addr < base + e:
+                # decode from the range start up to addr (function ranges start on instruction boundaries)
+                code = pe.get_data(b, e - b)
+                prev = []
+                for insn in md.disasm(code, base + b):
+                    if insn.address >= addr:
+                        break
+                    prev.append(insn)
+                    if len(prev) > 4000:
+                        prev = prev[-n:]
+                print(f"--- context for {key} {m} @ {addr:#x}")
+                for insn in prev[-n:]:
+                    print(f"    {insn.address:#x}  {insn.mnemonic} {insn.op_str}")
+                print(f"  > {addr:#x}  {m} {ops}")
+                break
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tier", default="x1")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--map-dir", help="directory with <exe>.map files from the MSVC linker (/MAP)")
     ap.add_argument("--allow-obj", default=DEFAULT_ALLOW_OBJ, help="regex of libs whose findings are reported, not failed")
+    ap.add_argument("--context", type=int, default=0, help="print N preceding instructions for first finding of each distinct non-CRT symbol (max 8 symbols)")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     if a.selftest:
@@ -245,6 +280,8 @@ def main():
             print(f"  [{tag}] {obj} :: {sym[:70]}  first@{a0:#x} bytes={raw}  {dict(c)}")
         print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft}")
         failed |= bad > 0
+        if a.context:
+            print_context(f, r, attr, allow_re, a.context)
     sys.exit(1 if failed else 0)
 
 
