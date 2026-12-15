@@ -84,12 +84,23 @@ def code_ranges(pe):
     return ranges, "sections(fallback)"
 
 
+# MSVC dispatches auto-vectorized loops on __isa_available (AVX2 = 5, AVX-512 = 6) with `cmp <r32|mem>, N; jl/jb`.
+# A finding that comes after such a compare inside the same code range is labelled "guarded:". This is a HEURISTIC
+# (it does not prove the branch dominates the instruction); the emulator / real-hardware run is the proof.
+GUARD_RE = re.compile(r"^(e?[a-z0-9]+d?|dword ptr \[rip [+-] 0x[0-9a-f]+\]), (5|6|7|0x5|0x6|0x7)$")
+
+
 def scan_bytes(code, base, md, bad_groups, findings, limit=50):
     off = 0
     total = 0
+    guard = False
     for insn in md.disasm(code, base):
         total += 1
+        if insn.mnemonic == "cmp" and GUARD_RE.match(insn.op_str):
+            guard = True
         why = classify_x1(insn, bad_groups)
+        if why and guard and not why.startswith("soft:"):
+            why = "guarded:" + why
         if why and len(findings) < limit:
             findings.append((insn.address, insn.mnemonic, insn.op_str, why, insn.bytes.hex()))
     return total
@@ -155,6 +166,8 @@ def summarize(findings_all, attr, allow_re):
     by = collections.defaultdict(lambda: collections.Counter())
     samples = {}
     bad = allowed = soft = 0
+    unguarded = set()
+    guarded_n = summarize.guarded_n = [0]
     for addr, m, ops, why, _raw in findings_all:
         obj, sym = attr.lookup(addr) if attr else ("<no-map>", "?")
         key = (obj, sym)
@@ -162,11 +175,32 @@ def summarize(findings_all, attr, allow_re):
         samples.setdefault(key, (addr, _raw))
         if why.startswith("soft:"):
             soft += 1
+        elif why.startswith("guarded:"):
+            guarded_n[0] += 1
         elif attr and allow_re.search(lib_of(obj)):
             allowed += 1
         else:
             bad += 1
+        if not why.startswith(("soft:", "guarded:")):
+            unguarded.add(key)
+    summarize.unguarded = unguarded
     return by, samples, bad, allowed, soft
+
+
+def guard_selftest(md, bad):
+    ok = True
+    for name, hexs, want in [
+        ("unguarded vpsravd", "c4c27146c2", "mnemonic"),
+        ("guarded vpsravd (cmp r12d,6)", "4183fc06" + "c4c27146c2", "guarded:"),
+        ("cmp 3 is not a guard", "4183fc03" + "c4c27146c2", "x"),
+    ]:
+        f = []
+        scan_bytes(bytes.fromhex(hexs), 0x1000, md, bad, f, limit=10)
+        why = f[0][3] if f else ""
+        good = (why.startswith("guarded:") if want == "guarded:" else (why != "" and not why.startswith("guarded:")))
+        print(("[OK]   " if good else "[FAIL] ") + name + " -> " + why)
+        ok &= good
+    return ok
 
 
 def selftest():
@@ -207,6 +241,7 @@ def selftest():
         status = "OK " if got == expect else "FAIL"
         ok &= got == expect
         print(f"[{status}] {name}: flagged={got} expected={expect}")
+    ok &= guard_selftest(md, bad)
     return ok
 
 
@@ -275,10 +310,11 @@ def main():
         by, samples, bad, allowed, soft = summarize(r["all"], attr, allow_re)
         for (obj, sym), c in sorted(by.items(), key=lambda kv: -sum(kv[1].values())):
             only_soft = all(k in SOFT_MNEM_X1 for k in c)
-            tag = "SOFT" if only_soft else ("ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION")
+            only_guard = (obj, sym) not in summarize.unguarded and not only_soft and not (attr and allow_re.search(lib_of(obj)))
+            tag = "SOFT" if only_soft else ("GUARDED-ISA" if only_guard else "ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION")
             a0, raw = samples[(obj, sym)]
             print(f"  [{tag}] {obj} :: {sym[:70]}  first@{a0:#x} bytes={raw}  {dict(c)}")
-        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft}")
+        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft} guarded_isa_dispatch={summarize.guarded_n[0]}")
         failed |= bad > 0
         if a.context:
             print_context(f, r, attr, allow_re, a.context)
