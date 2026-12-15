@@ -51,11 +51,19 @@ jobs:
             -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP 2>&1 | Tee-Object configure.log
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
         shell: pwsh
         run: cmake --build build --target llama-server llama-cli llama-bench -j 4
+      - name: Per-file arch flags (evidence for scan findings)
+        shell: pwsh
+        run: |
+          $cc = Get-Content build/compile_commands.json -Raw | ConvertFrom-Json
+          $cc | Where-Object { $_.file -match 'tiled|ggml-quants|llama-kv-cache|llama\.cpp$' } | ForEach-Object {
+            $arch = ([regex]::Matches($_.command, '/arch:\S+|/d2arch\S+|-m(avx|fma|bmi)\S*|GGML_\w+') | ForEach-Object Value) -join ' '
+            "{0} :: {1}" -f (Split-Path $_.file -Leaf), $arch
+          } | Tee-Object arch-flags.txt
       - name: Collect
         shell: pwsh
         run: |

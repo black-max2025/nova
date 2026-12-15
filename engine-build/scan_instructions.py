@@ -24,9 +24,15 @@ from capstone import x86_const as X
 
 FORBID_GROUPS_X1 = ["X86_GRP_AVX2", "X86_GRP_FMA", "X86_GRP_F16C", "X86_GRP_BMI", "X86_GRP_BMI2",
                     "X86_GRP_AVX512", "X86_GRP_AVX512F", "X86_GRP_VLX", "X86_GRP_BWI", "X86_GRP_DQI", "X86_GRP_CDI"]
+# Exact names: prefixes would also match SSE ops (andnps, andnpd, ...).
+FORBID_MNEM_EXACT_X1 = {"andn", "bzhi", "pdep", "pext", "mulx", "rorx", "sarx", "shlx", "shrx", "blsi", "blsr", "blsmsk",
+                        "bextr", "lzcnt", "movbe"}
+# tzcnt (F3 0F BC) executes as BSF on CPUs without BMI1 with an identical result for non-zero input; MSVC <bit>
+# guards its use with __isa_available. Reported as SOFT, never silently ignored. (lzcnt is NOT soft: LZCNT and BSR
+# give different results on non-ABM CPUs.)
+SOFT_MNEM_X1 = {"tzcnt"}
 FORBID_MNEM_PREFIX_X1 = ("vfmadd", "vfmsub", "vfnmadd", "vfnmsub", "vfmaddsub", "vfmsubadd", "vcvtph2ps", "vcvtps2ph",
-                         "andn", "bzhi", "pdep", "pext", "mulx", "rorx", "sarx", "shlx", "shrx", "blsi", "blsr", "blsmsk",
-                         "bextr", "lzcnt", "tzcnt", "movbe", "vpgather", "vgather", "vpermd", "vpermq", "vperm2i128",
+                         "vpgather", "vgather", "vpermd", "vpermq", "vperm2i128",
                          "vinserti128", "vextracti128", "vpbroadcast", "vpermps", "vpsllv", "vpsrlv", "vpsrav", "vpblendd",
                          "vpmaskmov", "vbroadcasti128", "vdpbf16", "vpdpb")
 # VEX-encoded 256-bit *integer* ops are AVX2 even if capstone groups miss them
@@ -46,6 +52,10 @@ def uses_ymm(insn):
 
 def classify_x1(insn, bad_groups):
     m = insn.mnemonic.lower()
+    if m in SOFT_MNEM_X1:
+        return "soft:" + m
+    if m in FORBID_MNEM_EXACT_X1:
+        return "mnemonic:" + m
     if set(insn.groups) & bad_groups:
         return "group:" + m
     if m.startswith(FORBID_MNEM_PREFIX_X1):
@@ -81,7 +91,7 @@ def scan_bytes(code, base, md, bad_groups, findings, limit=50):
         total += 1
         why = classify_x1(insn, bad_groups)
         if why and len(findings) < limit:
-            findings.append((insn.address, insn.mnemonic, insn.op_str, why))
+            findings.append((insn.address, insn.mnemonic, insn.op_str, why, insn.bytes.hex()))
     return total
 
 
@@ -144,17 +154,19 @@ def summarize(findings_all, attr, allow_re):
     """findings_all: list of (addr, mnemonic, ops, why). Returns (by_obj, bad_count, allowed_count)."""
     by = collections.defaultdict(lambda: collections.Counter())
     samples = {}
-    bad = allowed = 0
-    for addr, m, ops, why in findings_all:
+    bad = allowed = soft = 0
+    for addr, m, ops, why, _raw in findings_all:
         obj, sym = attr.lookup(addr) if attr else ("<no-map>", "?")
         key = (obj, sym)
         by[key][m] += 1
-        samples.setdefault(key, addr)
-        if attr and allow_re.search(lib_of(obj)):
+        samples.setdefault(key, (addr, _raw))
+        if why.startswith("soft:"):
+            soft += 1
+        elif attr and allow_re.search(lib_of(obj)):
             allowed += 1
         else:
             bad += 1
-    return by, samples, bad, allowed
+    return by, samples, bad, allowed, soft
 
 
 def selftest():
@@ -169,6 +181,8 @@ def selftest():
         "vmulps ymm0,ymm1,ymm2 (AVX float)": (bytes.fromhex("c5f459c2"), False),
         "andn rax,rbx,rcx (BMI1)": (bytes.fromhex("c4e2e0f2c1"), True),
         "vcvtph2ps ymm0,xmm1 (F16C)": (bytes.fromhex("c4e27d13c1"), True),
+        "andnps xmm0,xmm1 (SSE, allowed)": (bytes.fromhex("0f55c1"), False),
+        "lzcnt rax,rbx (ABM)": (bytes.fromhex("f3480fbdc3"), True),
         "popcnt rax,rbx (allowed)": (bytes.fromhex("f3480fb8c3"), False),
         "vzeroupper (allowed)": (bytes.fromhex("c5f877"), False),
     }
@@ -223,11 +237,13 @@ def main():
             print(f"  attribution via {mp}: {len(attr.syms)} function symbols")
         else:
             print("  NO linker map: findings cannot be attributed and all count as failures")
-        by, samples, bad, allowed = summarize(r["all"], attr, allow_re)
+        by, samples, bad, allowed, soft = summarize(r["all"], attr, allow_re)
         for (obj, sym), c in sorted(by.items(), key=lambda kv: -sum(kv[1].values())):
-            tag = "ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION"
-            print(f"  [{tag}] {obj} :: {sym}  first@{samples[(obj, sym)]:#x}  {dict(c)}")
-        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed}")
+            only_soft = all(k in SOFT_MNEM_X1 for k in c)
+            tag = "SOFT" if only_soft else ("ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION")
+            a0, raw = samples[(obj, sym)]
+            print(f"  [{tag}] {obj} :: {sym[:70]}  first@{a0:#x} bytes={raw}  {dict(c)}")
+        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft}")
         failed |= bad > 0
     sys.exit(1 if failed else 0)
 

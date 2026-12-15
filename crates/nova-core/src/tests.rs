@@ -16,13 +16,6 @@ fn fixture(name: &str) -> HwInfo {
 /// Build (once) and locate the mock engine binary from nova-engine.
 fn mock_exe() -> PathBuf {
     static ONCE: std::sync::Once = std::sync::Once::new();
-    let target = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
     let name = if cfg!(windows) {
         "mock-llama-server.exe"
     } else {
@@ -36,8 +29,15 @@ fn mock_exe() -> PathBuf {
             .unwrap();
         assert!(st.success());
     });
-    let p = target.join(name);
-    assert!(p.is_file(), "mock engine not found at {}", p.display());
+    // Cargo's test-executable layout differs between versions (deps/ vs build/<pkg>/<hash>/):
+    // look for the built binary in every ancestor directory instead of assuming a depth.
+    let exe = std::env::current_exe().unwrap();
+    let p = exe
+        .ancestors()
+        .skip(1)
+        .map(|d| d.join(name))
+        .find(|c| c.is_file());
+    let p = p.unwrap_or_else(|| panic!("mock engine not found above {}", exe.display()));
     p
 }
 
