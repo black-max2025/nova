@@ -57,7 +57,7 @@ jobs:
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
-            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_FLAGS="/D_USE_STD_VECTOR_ALGORITHMS=0" 2>&1 | Tee-Object configure.log
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_FLAGS="/D_USE_STD_VECTOR_ALGORITHMS=0 /D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
         shell: pwsh
