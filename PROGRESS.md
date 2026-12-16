@@ -1,17 +1,21 @@
 # NOVA progress (compact checkpoint; details in docs/DEVLOG.md, docs/TRACKER.csv)
-Branch: dev/implementation. Spec: docs/specification (unchanged).
+Branch: dev/implementation (HEAD 9b8041d + this file). `main` untouched. Spec: docs/specification (unchanged).
 
-## Done and verified
-- nova-types, nova-audit (hash chain), nova-policy (PathGuard, identity, approvals, taint), nova-hw (tiers, budget), nova-db (migrations, chat+FTS, registries), nova-models (bounded GGUF), nova-engine (supervisor + SSE client, mock-server process tests), nova-core (workflow tests).
-- Windows CI (windows.yml) green at bbace72 for all crates up to nova-engine. Linux CI green.
-- llama.cpp b13326 builds on Windows with X1 flags (/arch:AVX confirmed in configure log).
+## VERIFIED (with CI evidence)
+- Crates: nova-types, nova-audit, nova-policy (PathGuard/identity/approvals/taint), nova-hw, nova-db, nova-models, nova-engine (supervisor+SSE, mock-server process tests), nova-core (import/load/chat/stop/unload workflow, mock engine).
+- Windows CI run 49673300658 and ci run 49673300607 at 9b8041d: success (Windows native tests incl. junction/symlink/8.3/ADS/long-path, supervisor, nova-core 11 tests). Earlier run 49672461590 had every test passing; only artifact upload failed (repo artifact storage quota exhausted; uploads now non-fatal, retention 2 days).
+- Hardware tier results come from fixtures and CI runners (AMD EPYC); NOT real i5-2400.
+- Toolchain: engine-build now uses the clang-cl shipped with Visual Studio (clang 22.1.3, evidence in run 49673200816); the STL compatibility bypass macro is REMOVED and the compile completed without it (header requires Clang >= 11).
 
-## Open
-- engine-build instruction scan FAILED at 7ee78ae: 474 hits in llama-bench.exe (vpmullq, tzcnt). Not yet attributed; scanner now takes linker maps (this commit). Do NOT call the engine X1-verified.
-- Tauri shell + UI not started. Destructive file ops stay disabled (Windows path tests pass, journal/UI not built).
-- No real i5-2400 testing. SDE emulation step never reached yet.
+## UNRESOLVED
+- AVX1/X1 engine: engine-build run 49673200816 (bc85f55) built with clang but the instruction scan FAILED: llama-server/llama-cli 757 and llama-bench 259 forbidden instructions; summary violations=480 (244 in one binary), guarded-heuristic 260, allowed-CRT 0. Not yet analysed: which functions, whether the linker map attributed anything (lld map format differs from MSVC's, attribution likely broken), and whether hits are real (clang built with -mavx should not emit AVX2). Possibilities to test with evidence: ggml per-ISA files compiled with their own flags, the prebuilt CRT, or scanner misattribution. Scanner has NOT been weakened; "guarded" is only a label and does not make a finding pass except the explicitly listed dr_flac lzcnt (upstream cpuid flag, source-verified) and tzcnt (soft, reported).
+- Earlier MSVC-cl attempts (2 variants: /arch:AVX, /Qvec-) failed: cl auto-vectorizer emits AVX2/AVX-512 loops behind __isa_available; /Qvec- is not a valid cl option. Not repeated.
+- SDE Sandy Bridge dynamic test never reached (URL unverified; host not reachable from the dev container). No real i5-2400 test.
+- Engine must NOT be described as X1-compatible.
+- Tauri shell + UI not started (nova-core API is ready: engine_import, model_import/list/load/unload, chat_send with UiChatEvent, chat_stop, conv_* in nova-db). Destructive file operations remain disabled.
 
-## Next
-1. Attribute scan hits (ggml vs CRT), fix, get engine-x1 artifact.
-2. Tauri shell (thin over nova-core) + UI + Windows build/NSIS in CI.
-3. E2E on Windows CI with real engine + tiny GGUF.
+## NEXT SINGLE PRIORITY
+Analyse run 49673200816's scan-report.txt for the clang build (per-function attribution, flags actually used per object from arch-flags.txt, rationale per mnemonic), fix map attribution for lld/clang if broken, then decide the engine strategy from that evidence. After that: Tauri shell + UI batch.
+
+## Working rules in force
+Evidence policy: no compiler/STL bypasses, no scanner weakening, no X1 claim before static + dynamic verification; no CI polling loops (push, check once, continue other work); report verified / assumed / unresolved separately.
