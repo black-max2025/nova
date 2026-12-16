@@ -51,10 +51,10 @@ impl Filter {
                 return false;
             }
         }
-        self.min_size.map_or(true, |m| e.size >= m)
-            && self.max_size.map_or(true, |m| e.size <= m)
-            && self.modified_after.map_or(true, |m| e.modified >= m)
-            && self.modified_before.map_or(true, |m| e.modified <= m)
+        self.min_size.is_none_or(|m| e.size >= m)
+            && self.max_size.is_none_or(|m| e.size <= m)
+            && self.modified_after.is_none_or(|m| e.modified >= m)
+            && self.modified_before.is_none_or(|m| e.modified <= m)
     }
 }
 
@@ -353,7 +353,7 @@ pub fn safe_extract(guard: &PathGuard, zip_path: &str, dest: &str) -> NovaResult
     for i in 0..za.len() {
         let e = za.by_index(i).map_err(|_| err(ErrorCode::E_VALIDATION, "zip.corrupt"))?;
         safe_rel(e.name())?;
-        if e.unix_mode().map_or(false, |m| m & 0o170000 == 0o120000) {
+        if e.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
             return Err(err(ErrorCode::E_PATH_REJECTED, "zip.symlink_entry"));
         }
         total = total.saturating_add(e.size());

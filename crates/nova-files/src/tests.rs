@@ -156,7 +156,7 @@ fn organize_never_overwrites() {
 fn recycle_requires_unchanged_file() {
     let (_t, g, r) = setup();
     let a = w(&r.join("victim.txt"), b"original");
-    let plan = removal_plan(&g, &[a.clone()]).unwrap();
+    let plan = removal_plan(&g, std::slice::from_ref(&a)).unwrap();
     std::fs::write(&a, b"CHANGED AFTER APPROVAL").unwrap();
     assert_eq!(recycle(&g, &plan).unwrap_err().code, ErrorCode::E_CONFLICT);
     assert!(Path::new(&a).exists(), "changed file must not be removed");
@@ -175,7 +175,7 @@ fn recycle_outside_root_rejected() {
 fn recycle_moves_to_recycle_bin_on_windows() {
     let (_t, g, r) = setup();
     let a = w(&r.join("to-bin.txt"), b"bye");
-    let plan = removal_plan(&g, &[a.clone()]).unwrap();
+    let plan = removal_plan(&g, std::slice::from_ref(&a)).unwrap();
     assert_eq!(recycle(&g, &plan).unwrap(), 1);
     assert!(!Path::new(&a).exists());
 }
@@ -185,7 +185,7 @@ fn recycle_moves_to_recycle_bin_on_windows() {
 fn recycle_unsupported_off_windows() {
     let (_t, g, r) = setup();
     let a = w(&r.join("x.txt"), b"x");
-    let plan = removal_plan(&g, &[a.clone()]).unwrap();
+    let plan = removal_plan(&g, std::slice::from_ref(&a)).unwrap();
     assert!(recycle(&g, &plan).is_err());
     assert!(Path::new(&a).exists());
 }
