@@ -84,29 +84,35 @@ def code_ranges(pe):
     return ranges, "sections(fallback)"
 
 
-# MSVC dispatches auto-vectorized loops on __isa_available (AVX2 = 5, AVX-512 = 6) with `cmp <r32|mem>, N; jl/jb`.
-# A finding that comes after such a compare inside the same code range is labelled "guarded:". This is a HEURISTIC
-# (it does not prove the branch dominates the instruction); the emulator / real-hardware run is the proof.
-GUARD_RE = re.compile(r"^(e?[a-z0-9]+d?|dword ptr \[rip [+-] 0x[0-9a-f]+\]), (5|6|7|0x5|0x6|0x7)$")
+# Guard evidence: MSVC/CRT/STL select ISA-specific code by reading a global that startup code fills from CPUID
+# (__isa_available, __favor, __use_fma3_lib, ...). A finding is labelled "guarded:<symbol>" only if the SAME code
+# range contains an instruction that references one of those globals (RIP-relative operand resolved through the
+# linker map) BEFORE the finding. This shows a dispatch guard exists in the function; it does not prove the guard
+# dominates the instruction or that the fallback is correct. Dynamic verification (emulator / real X1 CPU) is
+# still required before any X1 claim.
+ISA_SYM_RE = re.compile(r"isa_available|__favor|use_fma3|use_avx|cpu_?features|cpuid|__scrt_.*isa", re.I)
+RIP_RE = re.compile(r"\[rip ([+-]) (0x[0-9a-f]+)\]")
 
 
-def scan_bytes(code, base, md, bad_groups, findings, limit=50):
-    off = 0
+def scan_bytes(code, base, md, bad_groups, findings, limit=50, guard_targets=None):
     total = 0
-    guard = False
+    guard = None
     for insn in md.disasm(code, base):
         total += 1
-        if insn.mnemonic == "cmp" and GUARD_RE.match(insn.op_str):
-            guard = True
+        if guard_targets and guard is None and "rip" in insn.op_str:
+            m = RIP_RE.search(insn.op_str)
+            if m:
+                disp = int(m.group(2), 16) * (1 if m.group(1) == "+" else -1)
+                guard = guard_targets.get(insn.address + insn.size + disp)
         why = classify_x1(insn, bad_groups)
         if why and guard and not why.startswith("soft:"):
-            why = "guarded:" + why
+            why = "guarded:" + guard + ":" + why
         if why and len(findings) < limit:
             findings.append((insn.address, insn.mnemonic, insn.op_str, why, insn.bytes.hex()))
     return total
 
 
-def scan_file(path, tier="x1"):
+def scan_file(path, tier="x1", guard_targets=None):
     pe = pefile.PE(path, fast_load=False)
     if pe.FILE_HEADER.Machine != 0x8664:
         return {"file": path, "error": "not x64"}
@@ -117,7 +123,7 @@ def scan_file(path, tier="x1"):
     findings, total = [], 0
     for b, e in ranges:
         code = pe.get_data(b, e - b)
-        total += scan_bytes(code, pe.OPTIONAL_HEADER.ImageBase + b, md, bad, findings, limit=10**9)
+        total += scan_bytes(code, pe.OPTIONAL_HEADER.ImageBase + b, md, bad, findings, limit=10**9, guard_targets=guard_targets)
     return {"file": path, "ranges": len(ranges), "source": source, "instructions": total,
             "forbidden": len(findings), "all": findings, "examples": findings[:20]}
 
@@ -133,10 +139,18 @@ def parse_map(text):
         if not m:
             continue
         name, va, flags, obj = m.groups()
-        if "f" in flags.split():
-            syms.append((int(va, 16), name, obj))
+        syms.append((int(va, 16), name, obj))  # no 'f' filter: clang objects carry no function flag
     syms.sort()
     return syms
+
+
+def isa_targets(text):
+    out = {}
+    for line in text.splitlines():
+        m = MAP_LINE.match(line)
+        if m and ISA_SYM_RE.search(m.group(1)):
+            out[int(m.group(2), 16)] = m.group(1)
+    return out
 
 
 class Attributor:
@@ -154,7 +168,7 @@ class Attributor:
 # Microsoft CRT / STL objects: these contain runtime-dispatched code (guarded by __isa_available /
 # IsProcessorFeaturePresent). Findings here are REPORTED and tracked, but proving they are never executed
 # on X1 is the job of the emulator/real-hardware run, not of the static scan.
-DEFAULT_ALLOW_OBJ = r"^(libucrt|libvcruntime|libcmt|libcpmt|msvcrt|msvcprt|vcruntime|ucrt|libconcrt)\b"
+DEFAULT_ALLOW_OBJ = r"(?!x)x"  # nothing is allowed by library name; only guard evidence or an explicit --allow-obj
 
 
 def lib_of(obj):
@@ -199,15 +213,16 @@ def summarize(findings_all, attr, allow_re):
 
 def guard_selftest(md, bad):
     ok = True
-    for name, hexs, want in [
-        ("unguarded vpsravd", "c4c27146c2", "mnemonic"),
-        ("guarded vpsravd (cmp r12d,6)", "4183fc06" + "c4c27146c2", "guarded:"),
-        ("cmp 3 is not a guard", "4183fc03" + "c4c27146c2", "x"),
+    mov_isa = "448b25f90f0000"  # mov r12d,[rip+0xff9] at 0x1000 -> target 0x2000
+    for name, hexs, tg, want in [
+        ("unguarded vpsravd", "c4c27146c2", {0x2000: "__isa_available"}, False),
+        ("vpsravd after load of __isa_available", mov_isa + "c4c27146c2", {0x2000: "__isa_available"}, True),
+        ("same load but target is not an ISA symbol", mov_isa + "c4c27146c2", {0x3000: "__isa_available"}, False),
     ]:
         f = []
-        scan_bytes(bytes.fromhex(hexs), 0x1000, md, bad, f, limit=10)
+        scan_bytes(bytes.fromhex(hexs), 0x1000, md, bad, f, limit=10, guard_targets=tg)
         why = f[0][3] if f else ""
-        good = (why.startswith("guarded:") if want == "guarded:" else (why != "" and not why.startswith("guarded:")))
+        good = why.startswith("guarded:") == want and why != ""
         print(("[OK]   " if good else "[FAIL] ") + name + " -> " + why)
         ok &= good
     return ok
@@ -241,7 +256,7 @@ def selftest():
     a = Attributor(parse_map(sample))
     got = [a.lookup(0x140002010), a.lookup(0x140003fff), a.lookup(0x140001000)]
     exp = [("libcpmt:vector_algorithms.obj", "__std_find_trivial_1"), ("ggml-cpu.c.obj", "ggml_vec_dot_q4_0"), ("main.obj", "main")]
-    mp = got == exp and lib_of("libcpmt:x.obj") == "libcpmt" and re.search(DEFAULT_ALLOW_OBJ, "libcpmt") and not re.search(DEFAULT_ALLOW_OBJ, "ggml-cpu.c.obj")
+    mp = got == exp and lib_of("libcpmt:x.obj") == "libcpmt" and not re.search(DEFAULT_ALLOW_OBJ, "libcpmt")
     print(f"[{'OK ' if mp else 'FAIL'}] map parsing/attribution/allow-list: {got}")
     ok &= bool(mp)
     for name, (code, expect) in cases.items():
@@ -310,15 +325,16 @@ def main():
     failed = False
     allow_re = re.compile(a.allow_obj, re.I)
     for f in a.files:
-        r = scan_file(f)
+        mp = os.path.join(a.map_dir, os.path.splitext(os.path.basename(f))[0] + ".map") if a.map_dir else None
+        map_text = open(mp, encoding="utf-8", errors="replace").read() if mp and os.path.isfile(mp) else None
+        r = scan_file(f, guard_targets=isa_targets(map_text) if map_text else None)
         if "error" in r:
             print(f"SKIP {f}: {r['error']}")
             continue
         print(f"{f}: {r['instructions']} instructions in {r['ranges']} ranges via {r['source']}; forbidden={r['forbidden']}")
         attr = None
-        mp = os.path.join(a.map_dir, os.path.splitext(os.path.basename(f))[0] + ".map") if a.map_dir else None
-        if mp and os.path.isfile(mp):
-            attr = Attributor(parse_map(open(mp, encoding="utf-8", errors="replace").read()))
+        if map_text:
+            attr = Attributor(parse_map(map_text))
             print(f"  attribution via {mp}: {len(attr.syms)} function symbols")
         else:
             print("  NO linker map: findings cannot be attributed and all count as failures")

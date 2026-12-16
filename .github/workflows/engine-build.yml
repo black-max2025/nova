@@ -85,6 +85,13 @@ jobs:
           Get-ChildItem build -Recurse -Filter *.map | Copy-Item -Destination maps
           Copy-Item llama.cpp/LICENSE dist/engine-x1/LICENSE-llama.cpp
           Get-ChildItem dist/engine-x1 | Format-Table Name,Length
+      - name: Cache binaries + maps for scan-only reruns (no rebuild needed to re-scan)
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            dist/engine-x1
+            maps
+          key: engine-bin-${{ github.sha }}
       - name: Instruction scan (fails the job on forbidden opcodes)
         shell: pwsh
         run: |

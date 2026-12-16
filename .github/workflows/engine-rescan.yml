@@ -1,0 +1,30 @@
+name: engine-rescan
+# Re-runs the instruction scanner on binaries cached by engine-build for a given commit. No compiler involved.
+on:
+  workflow_dispatch:
+    inputs:
+      sha: { description: "commit whose engine-build cached binaries to scan", required: true }
+permissions: { contents: read }
+jobs:
+  rescan:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install pefile capstone
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            dist/engine-x1
+            maps
+          key: engine-bin-${{ inputs.sha }}
+          fail-on-cache-miss: true
+      - name: Scanner self-test
+        run: python engine-build/scan_instructions.py --selftest
+      - name: Scan
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | ForEach-Object FullName
+          python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 --upstream-guarded "lzcnt:ma_dr_flac__" @files 2>&1 | Tee-Object scan-report.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
