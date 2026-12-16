@@ -1,0 +1,14 @@
+[package]
+name = "nova-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nova-types = { path = "../nova-types" }
+nova-policy = { path = "../nova-policy" }
+rust_xlsxwriter = "0.79"
+
+[dev-dependencies]
+tempfile.workspace = true
+calamine = "0.30"
