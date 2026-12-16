@@ -1,0 +1,12 @@
+[package]
+name = "nova-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nova-types = { path = "../nova-types" }
+serde.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls"] }
+scraper = "0.20"
+url = "2"
