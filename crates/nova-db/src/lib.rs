@@ -7,7 +7,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-const MIGRATIONS: &[(i64, &str)] = &[(1, include_str!("../migrations/0001_core.sql"))];
+const MIGRATIONS: &[(i64, &str)] = &[
+    (1, include_str!("../migrations/0001_core.sql")),
+    (2, include_str!("../migrations/0002_features.sql")),
+];
 
 fn internal(e: impl std::fmt::Display) -> NovaError {
     NovaError::new(ErrorCode::E_INTERNAL, "db.error").with_details(e.to_string())
@@ -442,6 +445,9 @@ impl Db {
     }
 }
 
+mod features;
+pub use features::*;
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -460,11 +466,11 @@ mod tests {
         let p = dir.path().join("nova.db");
         {
             let db = Db::open(&p).unwrap();
-            assert_eq!(db.schema_version().unwrap(), 1);
+            assert_eq!(db.schema_version().unwrap(), 2);
             db.setting_set("language", &json!("ar")).unwrap();
         }
         let db = Db::open(&p).unwrap();
-        assert_eq!(db.schema_version().unwrap(), 1);
+        assert_eq!(db.schema_version().unwrap(), 2);
         assert_eq!(db.setting_get("language").unwrap(), Some(json!("ar")));
     }
 
