@@ -3,6 +3,8 @@ name: release
 # pushed tag vX.Y.Z-alpha.N / -beta.N publishes a GitHub *pre-release*. Branch pushes build and test only.
 on:
   push:
+    branches: [dev/implementation]
+    paths: ["src-tauri/**", "ui/**", ".github/workflows/release.yml", "docs/RELEASE_NOTES_TEMPLATE.md"]
     tags: ["v*-alpha.*", "v*-beta.*"]
   workflow_dispatch:
 permissions:
