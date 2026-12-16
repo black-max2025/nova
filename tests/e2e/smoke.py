@@ -5,6 +5,7 @@ import json, os, subprocess, sys, time, urllib.request
 import websocket  # websocket-client
 
 EXE, GGUF, DATA = sys.argv[1], sys.argv[2], sys.argv[3]
+WITH_MOCK = "--with-mock" in sys.argv
 PORT = 9222
 R = {"required": {}, "dialogs": {}, "notes": []}
 
@@ -16,7 +17,7 @@ def check(name, ok, detail=""):
 
 
 class Cdp:
-    def __init__(self):
+    def __init__(self, proc=None):
         end = time.time() + 60
         while time.time() < end:
             try:
@@ -29,6 +30,10 @@ class Cdp:
             except Exception:
                 pass
             time.sleep(1)
+        alive = proc is not None and proc.poll() is None
+        ports = subprocess.run(["netstat", "-ano"], capture_output=True, text=True).stdout
+        print("DIAG app_alive=%s exit=%s" % (alive, None if proc is None else proc.poll()))
+        print("\n".join(l for l in ports.splitlines() if "LISTEN" in l)[:1500])
         raise RuntimeError("DevTools endpoint did not appear")
 
     def ev(self, expr):
@@ -59,7 +64,7 @@ class Cdp:
 def launch():
     env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")
     p = subprocess.Popen([EXE], env=env)
-    c = Cdp()
+    c = Cdp(p)
     c.wait("document.getElementById('ver') && document.getElementById('ver').textContent.length > 0", 40)
     return p, c
 
@@ -122,7 +127,12 @@ check("persistence_language_after_restart", c.ev("document.documentElement.lang"
 check("persistence_theme_after_restart", c.ev("document.documentElement.dataset.theme") == want_theme, c.ev("document.documentElement.dataset.theme"))
 click(c, "#btnLang"); time.sleep(1)  # back to English for the remaining steps
 
-# ---------- mock backend + chat ----------
+if not WITH_MOCK:
+    close(p)
+    json.dump(R, open('smoke-results.json', 'w'), indent=2)
+    sys.exit(0 if all(v['ok'] for v in R['required'].values()) else 1)
+
+# ---------- DEV-MOCK build only: mock backend + chat plumbing (NOT real inference) ----------
 click(c, "[data-view=engines]"); time.sleep(0.5)
 check("mock_button_visible", c.ev("!document.getElementById('impMock').hidden"), "")
 click(c, "#impMock")

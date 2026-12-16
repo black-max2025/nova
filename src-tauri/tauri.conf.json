@@ -31,9 +31,6 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "resources": {
-      "../target/release/mock-llama-server.exe": "mock-llama-server.exe"
-    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

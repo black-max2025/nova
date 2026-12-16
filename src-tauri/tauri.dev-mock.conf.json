@@ -1,0 +1,9 @@
+{
+  "productName": "NOVA DEV MOCK (test build)",
+  "identifier": "ai.nova.local.devmock",
+  "bundle": {
+    "resources": {
+      "../target/release/mock-llama-server.exe": "mock-llama-server.exe"
+    }
+  }
+}

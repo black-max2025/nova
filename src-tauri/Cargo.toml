@@ -23,7 +23,7 @@ sysinfo = "0.33"
 # Development-only: lets the UI import the bundled MOCK inference server so the interface can be exercised
 # without a real engine. Never enabled in release installers. The imported engine is tagged "MOCK-..." and the
 # UI shows a permanent warning while it is loaded.
-default = ["mock-backend"]
+default = []
 mock-backend = []
 
 [profile.release]
