@@ -1,0 +1,15 @@
+[package]
+name = "nova-system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nova-types = { path = "../nova-types" }
+serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
+sysinfo = "0.33"
+
+[dev-dependencies]
+tempfile.workspace = true
