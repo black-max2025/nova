@@ -5,5 +5,18 @@
     "resources": {
       "../target/release/mock-llama-server.exe": "mock-llama-server.exe"
     }
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "NOVA DEV MOCK (test build)",
+        "width": 1100,
+        "height": 720,
+        "minWidth": 760,
+        "minHeight": 520,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"
+      }
+    ]
   }
 }

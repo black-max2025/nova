@@ -45,7 +45,7 @@ jobs:
           Copy-Item src-tauri/target/release/nova-desktop.exe portable/NOVA/NOVA.exe
           "Portable NOVA LOCAL AI $ver (preview build: no inference engine bundled)`r`nRun NOVA.exe. Requires Microsoft Edge WebView2 Runtime. Data is stored in %APPDATA%\ai.nova.local." | Out-File portable/NOVA/README.txt
           Compress-Archive portable/NOVA "dist/NOVA-LOCAL-AI_${ver}_x64-portable.zip"
-      - name: Acceptance - install, first launch, UI/persistence/mock/chat E2E, uninstall keeps data
+      - name: Acceptance - install, launch x2, database, uninstall keeps data (production build)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"

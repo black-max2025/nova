@@ -6,6 +6,7 @@ import websocket  # websocket-client
 
 EXE, GGUF, DATA = sys.argv[1], sys.argv[2], sys.argv[3]
 WITH_MOCK = "--with-mock" in sys.argv
+NO_UI = "--no-ui" in sys.argv
 PORT = 9222
 R = {"required": {}, "dialogs": {}, "notes": []}
 
@@ -89,6 +90,22 @@ def esc_path(p):
 def click(c, sel):
     c.ev(f"document.querySelector({json.dumps(sel)}).click()")
 
+
+if NO_UI:
+    # Production build exposes no DevTools port by design, so only process/data-level checks are possible here.
+    def run_once():
+        pr = subprocess.Popen([EXE]); time.sleep(15); alive = pr.poll() is None
+        subprocess.run(["taskkill", "/PID", str(pr.pid)], capture_output=True)
+        try: pr.wait(15)
+        except Exception: pr.kill(); R["notes"].append("killed after graceful-close timeout")
+        return alive
+    check("prod_first_launch_stays_alive_15s", run_once(), "")
+    dbs = [os.path.join(r, f) for r, _, fs in os.walk(DATA) for f in fs if f.endswith(".db")]
+    check("prod_database_initialized", len(dbs) >= 1, dbs[:2])
+    check("prod_relaunch_stays_alive_15s", run_once(), "")
+    R["notes"].append("UI-level checks (AR/EN, theme, chat) run only on the dev-mock build; production has no automation port")
+    json.dump(R, open("smoke-results.json", "w"), indent=2)
+    sys.exit(0 if all(v["ok"] for v in R["required"].values()) else 1)
 
 # ---------- first launch ----------
 p, c = launch()
