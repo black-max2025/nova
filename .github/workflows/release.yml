@@ -1,0 +1,86 @@
+name: release
+# Builds the Windows installer + portable zip, runs the launch acceptance test on the runner, and ONLY for a
+# pushed tag vX.Y.Z-alpha.N / -beta.N publishes a GitHub *pre-release*. Branch pushes build and test only.
+on:
+  push:
+    tags: ["v*-alpha.*", "v*-beta.*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: ". -> target\nsrc-tauri -> target" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - name: Core tests (release gate)
+        run: cargo test --workspace --locked
+        continue-on-error: false
+      - name: Build mock backend (development-only, bundled and labelled)
+        run: cargo build --release -p nova-engine --bin mock-llama-server
+      - name: Build desktop app + NSIS installer
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          npx --yes @tauri-apps/cli@2 build 2>&1 | Tee-Object ../tauri-build.log
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Collect release files
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path src-tauri/tauri.conf.json -Pattern '"version": "([^"]+)"').Matches[0].Groups[1].Value
+          "VERSION=$ver" | Out-File $env:GITHUB_ENV -Append
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          Copy-Item $setup.FullName "dist/NOVA-LOCAL-AI_${ver}_x64-setup.exe"
+          # portable: the app exe + bundled mock backend (needs the WebView2 runtime, present on Windows 10/11)
+          New-Item -ItemType Directory -Force portable/NOVA | Out-Null
+          Copy-Item src-tauri/target/release/nova-desktop.exe portable/NOVA/NOVA.exe
+          Copy-Item target/release/mock-llama-server.exe portable/NOVA/
+          "Portable NOVA LOCAL AI $ver`r`nRun NOVA.exe. Requires Microsoft Edge WebView2 Runtime. Data is stored in %APPDATA%\ai.nova.local." | Out-File portable/NOVA/README.txt
+          Compress-Archive portable/NOVA "dist/NOVA-LOCAL-AI_${ver}_x64-portable.zip"
+      - name: Acceptance - silent install, launch, persistence, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $setup = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
+          $inst = Join-Path $env:RUNNER_TEMP "nova-install"
+          Start-Process $setup.FullName -ArgumentList "/S","/D=$inst" -Wait
+          $exe = Get-ChildItem $inst -Filter *.exe -Recurse | Where-Object { $_.Name -notmatch "uninstall|mock" } | Select-Object -First 1
+          if (-not $exe) { Write-Error "installed app exe not found"; exit 1 }
+          if (-not (Test-Path (Join-Path $inst "mock-llama-server.exe"))) { Write-Error "bundled mock backend missing"; exit 1 }
+          $p = Start-Process $exe.FullName -PassThru
+          Start-Sleep -Seconds 12
+          $alive = -not $p.HasExited
+          $db = Get-ChildItem "$env:APPDATA\ai.nova.local" -Recurse -Filter *.db -ErrorAction SilentlyContinue
+          "alive_after_12s=$alive  db_files=$($db.Count)"
+          if ($alive) { Stop-Process -Id $p.Id -Force }
+          if (-not $alive) { Write-Error "app exited early (exit code $($p.ExitCode))"; exit 1 }
+          if ($db.Count -lt 1) { Write-Error "no SQLite database created in app data"; exit 1 }
+          $un = Get-ChildItem $inst -Filter "uninstall*.exe" | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList "/S" -Wait
+          "ACCEPTANCE_LAUNCH_OK" | Out-File accept.txt
+      - name: Checksums, build manifest, release notes
+        shell: pwsh
+        run: |
+          Set-Location dist
+          Get-ChildItem -File | Where-Object Name -ne "SHA256SUMS.txt" | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Out-File SHA256SUMS.txt -Encoding ascii
+          $files = Get-ChildItem -File | Where-Object Name -ne "SHA256SUMS.txt" | ForEach-Object { @{ name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() } }
+          @{ product="NOVA LOCAL AI"; version=$env:VERSION; channel="alpha"; commit=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID;
+             built_utc=(Get-Date).ToUniversalTime().ToString("s")+"Z"; runner="windows-latest"; rustc=(rustc --version);
+             signed=$false; mock_backend_bundled=$true; real_engine_verified_x1=$false; files=$files } | ConvertTo-Json -Depth 4 | Out-File build-manifest.json -Encoding utf8
+          Copy-Item ../docs/RELEASE_NOTES_TEMPLATE.md RELEASE_NOTES.md
+          (Get-Content RELEASE_NOTES.md) -replace "@VERSION@", $env:VERSION | Out-File RELEASE_NOTES.md -Encoding utf8
+          Get-Content SHA256SUMS.txt
+      - name: Publish GitHub pre-release (tags only, only after acceptance passed)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+        run: |
+          if (-not (Test-Path accept.txt)) { Write-Error "acceptance did not pass"; exit 1 }
+          gh release create "${{ github.ref_name }}" --prerelease --title "NOVA LOCAL AI ${{ github.ref_name }} (alpha)" --notes-file dist/RELEASE_NOTES.md (Get-ChildItem dist -File | ForEach-Object FullName)

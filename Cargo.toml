@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["src-tauri"]
 members = ["crates/nova-types", "crates/nova-audit", "crates/nova-policy", "crates/nova-hw", "crates/nova-db", "crates/nova-models", "crates/nova-engine", "crates/nova-core"]
 
 [workspace.package]

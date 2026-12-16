@@ -1,0 +1,267 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Thin command layer. All policy, validation and persistence live in nova-core; the UI never supplies
+//! filesystem paths (engine/model locations come only from native dialogs opened here).
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use nova_core::{Core, ThinkMode, UiChatEvent};
+use nova_hw::Profile;
+use nova_types::{ErrorCode, NovaError};
+use serde::Serialize;
+use sysinfo::System;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+
+struct App {
+    core: Arc<Core>,
+    sys: Mutex<System>,
+}
+
+type R<T> = Result<T, NovaError>;
+
+#[derive(Serialize)]
+struct AppInfo {
+    version: &'static str,
+    channel: &'static str,
+    mock_backend_available: bool,
+    cpu_brand: String,
+    cpu_tier: String,
+    physical_cores: u32,
+    logical_threads: u32,
+    ram_total: u64,
+    os: String,
+    free_disk: u64,
+    gpus: Vec<String>,
+    features: nova_hw::CpuFeatures,
+}
+
+#[derive(Serialize)]
+struct Monitor {
+    cpu_percent: f32,
+    ram_used: u64,
+    ram_total: u64,
+}
+
+fn tier_s(t: nova_hw::Tier) -> String {
+    format!("{:?}", t).to_lowercase()
+}
+
+#[tauri::command]
+fn app_info(app: State<App>) -> AppInfo {
+    let hw = &app.core.hw;
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        channel: "alpha",
+        mock_backend_available: cfg!(feature = "mock-backend"),
+        cpu_brand: hw.cpu_brand.clone(),
+        cpu_tier: tier_s(app.core.cpu_tier()),
+        physical_cores: hw.physical_cores,
+        logical_threads: hw.logical_threads,
+        ram_total: hw.ram_total,
+        os: hw.os.clone(),
+        free_disk: hw.free_disk,
+        gpus: hw.gpus.clone(),
+        features: hw.features.clone(),
+    }
+}
+
+#[tauri::command]
+fn monitor(app: State<App>) -> Monitor {
+    let mut s = app.sys.lock().unwrap();
+    s.refresh_cpu_usage();
+    s.refresh_memory();
+    Monitor { cpu_percent: s.global_cpu_usage(), ram_used: s.used_memory(), ram_total: s.total_memory() }
+}
+
+#[tauri::command]
+fn setting_get(app: State<App>, key: String) -> R<Option<serde_json::Value>> {
+    if !matches!(key.as_str(), "lang" | "theme") {
+        return Err(NovaError::new(ErrorCode::E_VALIDATION, "settings.unknown_key"));
+    }
+    app.core.db.lock().unwrap().setting_get(&key)
+}
+
+#[tauri::command]
+fn setting_set(app: State<App>, key: String, value: serde_json::Value) -> R<()> {
+    let ok = match key.as_str() {
+        "lang" => matches!(value.as_str(), Some("ar") | Some("en")),
+        "theme" => matches!(value.as_str(), Some("dark") | Some("light")),
+        _ => false,
+    };
+    if !ok {
+        return Err(NovaError::new(ErrorCode::E_VALIDATION, "settings.invalid"));
+    }
+    app.core.db.lock().unwrap().setting_set(&key, &value)
+}
+
+// ---- engines ----
+
+#[tauri::command]
+async fn engine_import(app: AppHandle, state: State<'_, App>, tag: String, tier: String) -> R<Option<nova_db::EngineRow>> {
+    if tag.trim().is_empty() || tag.len() > 64 || !tag.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err(NovaError::new(ErrorCode::E_VALIDATION, "engine.bad_tag"));
+    }
+    let Some(dir) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+    let dir: PathBuf = dir.into_path().map_err(|_| NovaError::new(ErrorCode::E_VALIDATION, "dialog.bad_path"))?;
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.engine_import(&dir, &tag, &tier).map(Some))
+        .await
+        .map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "task.join"))?
+}
+
+#[tauri::command]
+fn engine_list(app: State<App>) -> R<Vec<nova_db::EngineRow>> {
+    app.core.engine_list()
+}
+
+/// Development-only MOCK backend (see Cargo feature). Imported under a tag that starts with "MOCK".
+#[tauri::command]
+async fn engine_import_mock(app: AppHandle, state: State<'_, App>) -> R<nova_db::EngineRow> {
+    #[cfg(not(feature = "mock-backend"))]
+    {
+        let _ = (&app, &state);
+        return Err(NovaError::new(ErrorCode::E_NOT_FOUND, "mock.disabled"));
+    }
+    #[cfg(feature = "mock-backend")]
+    {
+        let exe_name = if cfg!(windows) { "mock-llama-server.exe" } else { "mock-llama-server" };
+        let mut src = app.path().resource_dir().ok().map(|d| d.join(exe_name)).filter(|p| p.is_file());
+        if src.is_none() {
+            src = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(exe_name))).filter(|p| p.is_file());
+        }
+        let src = src.ok_or_else(|| NovaError::new(ErrorCode::E_NOT_FOUND, "mock.missing"))?;
+        let stage = state.core.data_dir.join("tmp").join("mock-engine");
+        let core = state.core.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(&stage);
+            std::fs::create_dir_all(&stage).map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "io.mkdir"))?;
+            let dst = stage.join(if cfg!(windows) { "llama-server.exe" } else { "llama-server" });
+            std::fs::copy(&src, &dst).map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "io.copy"))?;
+            core.engine_import(&stage, "MOCK-NOT-A-REAL-ENGINE", "x0")
+        })
+        .await
+        .map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "task.join"))?
+    }
+}
+
+// ---- models ----
+
+#[tauri::command]
+async fn model_import(app: AppHandle, state: State<'_, App>) -> R<Option<nova_db::ModelRow>> {
+    let Some(f) = app.dialog().file().add_filter("GGUF", &["gguf"]).blocking_pick_file() else { return Ok(None) };
+    let p: PathBuf = f.into_path().map_err(|_| NovaError::new(ErrorCode::E_VALIDATION, "dialog.bad_path"))?;
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.model_import(&p).map(Some))
+        .await
+        .map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "task.join"))?
+}
+
+#[tauri::command]
+fn model_list(app: State<App>) -> R<Vec<nova_core::ModelView>> {
+    app.core.model_list()
+}
+
+#[tauri::command]
+fn model_unregister(app: State<App>, id: i64) -> R<()> {
+    app.core.model_unregister(id)
+}
+
+#[tauri::command]
+async fn model_load(state: State<'_, App>, id: i64, profile: String) -> R<nova_core::LoadedInfo> {
+    let p = match profile.as_str() {
+        "speed" => Profile::MaxSpeed,
+        "quality" => Profile::MaxQuality,
+        _ => Profile::Automatic,
+    };
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || core.model_load(id, p))
+        .await
+        .map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "task.join"))?
+}
+
+#[tauri::command]
+fn model_unload(app: State<App>) {
+    app.core.unload()
+}
+
+#[tauri::command]
+fn engine_status(app: State<App>) -> nova_core::EngineStatus {
+    app.core.engine_status()
+}
+
+// ---- conversations / chat ----
+
+#[tauri::command]
+fn conv_create(app: State<App>, title: String) -> R<i64> {
+    app.core.db.lock().unwrap().conv_create(title.chars().take(120).collect::<String>().as_str(), false)
+}
+
+#[tauri::command]
+fn conv_list(app: State<App>) -> R<Vec<nova_db::Conversation>> {
+    app.core.db.lock().unwrap().conv_list(false)
+}
+
+#[tauri::command]
+fn conv_rename(app: State<App>, id: i64, title: String) -> R<()> {
+    app.core.db.lock().unwrap().conv_rename(id, title.chars().take(120).collect::<String>().as_str())
+}
+
+#[tauri::command]
+fn conv_delete(app: State<App>, id: i64) -> R<()> {
+    app.core.db.lock().unwrap().conv_delete(id)
+}
+
+#[tauri::command]
+fn msg_list(app: State<App>, conv_id: i64) -> R<Vec<nova_db::Message>> {
+    app.core.db.lock().unwrap().msg_list(conv_id)
+}
+
+#[tauri::command]
+async fn chat_send(state: State<'_, App>, conv_id: i64, text: String, mode: String, on_event: Channel<UiChatEvent>) -> R<i64> {
+    let m = match mode.as_str() {
+        "thinking" => ThinkMode::Thinking,
+        "automatic" => ThinkMode::Automatic,
+        _ => ThinkMode::Normal,
+    };
+    let core = state.core.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        core.chat_send(conv_id, &text, m, |e| {
+            let _ = on_event.send(e);
+        })
+    })
+    .await
+    .map_err(|_| NovaError::new(ErrorCode::E_INTERNAL, "task.join"))?
+}
+
+#[tauri::command]
+fn chat_stop(app: State<App>) {
+    app.core.chat_stop()
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&dir)?;
+            let core = Core::open(&dir).map_err(|e| format!("{:?}: {}", e.code, e.message_key))?;
+            app.manage(App { core: Arc::new(core), sys: Mutex::new(System::new()) });
+            Ok(())
+        })
+        .on_window_event(|w, ev| {
+            if let tauri::WindowEvent::CloseRequested { .. } = ev {
+                if let Some(a) = w.try_state::<App>() {
+                    a.core.unload();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info, monitor, setting_get, setting_set, engine_import, engine_list, engine_import_mock, model_import,
+            model_list, model_unregister, model_load, model_unload, engine_status, conv_create, conv_list, conv_rename,
+            conv_delete, msg_list, chat_send, chat_stop
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running NOVA");
+}

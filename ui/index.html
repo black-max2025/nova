@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOVA LOCAL AI</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="mockbanner" class="mockbanner" hidden data-i18n="mock.banner"></div>
+<div class="shell">
+  <nav class="side">
+    <div class="brand"><span class="logo"></span><b>NOVA</b><small id="ver"></small></div>
+    <button class="nav active" data-view="dash" data-i18n="nav.dash"></button>
+    <button class="nav" data-view="chat" data-i18n="nav.chat"></button>
+    <button class="nav" data-view="models" data-i18n="nav.models"></button>
+    <button class="nav" data-view="engines" data-i18n="nav.engines"></button>
+    <div class="spacer"></div>
+    <div class="tools">
+      <button id="btnLang" class="ghost" title="Language"></button>
+      <button id="btnTheme" class="ghost" data-i18n-title="theme.toggle"></button>
+    </div>
+  </nav>
+  <main>
+    <div id="toast" class="toast" hidden></div>
+
+    <section id="v-dash" class="view">
+      <h1 data-i18n="dash.title"></h1>
+      <div class="grid">
+        <div class="card"><h3 data-i18n="dash.cpu"></h3><div id="hwCpu" class="big"></div><div id="hwCores" class="muted"></div>
+          <div class="meter"><i id="mCpu"></i></div><div id="mCpuT" class="muted"></div></div>
+        <div class="card"><h3 data-i18n="dash.ram"></h3><div id="hwRam" class="big"></div>
+          <div class="meter"><i id="mRam"></i></div><div id="mRamT" class="muted"></div></div>
+        <div class="card"><h3 data-i18n="dash.tier"></h3><div id="hwTier" class="big"></div><div id="hwTierNote" class="muted"></div></div>
+        <div class="card"><h3 data-i18n="dash.system"></h3><div id="hwOs" class="muted"></div><div id="hwDisk" class="muted"></div><div id="hwGpu" class="muted"></div></div>
+      </div>
+      <div class="card"><h3 data-i18n="dash.features"></h3><div id="hwFeat" class="chips"></div></div>
+      <div class="card"><h3 data-i18n="dash.status"></h3><div id="engState"></div></div>
+    </section>
+
+    <section id="v-chat" class="view" hidden>
+      <div class="chatwrap">
+        <aside class="convs">
+          <button id="newConv" class="primary" data-i18n="chat.new"></button>
+          <ul id="convList"></ul>
+        </aside>
+        <div class="chatmain">
+          <div id="noModel" class="notice" data-i18n="chat.nomodel"></div>
+          <div id="msgs" class="msgs"></div>
+          <div class="composer">
+            <select id="mode"><option value="normal" data-i18n="mode.normal"></option><option value="thinking" data-i18n="mode.thinking"></option><option value="automatic" data-i18n="mode.automatic"></option></select>
+            <textarea id="input" rows="2" data-i18n-ph="chat.placeholder"></textarea>
+            <button id="send" class="primary" data-i18n="chat.send"></button>
+            <button id="stop" class="danger" hidden data-i18n="chat.stop"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="v-models" class="view" hidden>
+      <h1 data-i18n="models.title"></h1>
+      <div class="row"><button id="impModel" class="primary" data-i18n="models.import"></button>
+        <select id="profile"><option value="auto" data-i18n="profile.auto"></option><option value="speed" data-i18n="profile.speed"></option><option value="quality" data-i18n="profile.quality"></option></select></div>
+      <p class="muted" data-i18n="models.note"></p>
+      <div id="modelList"></div>
+    </section>
+
+    <section id="v-engines" class="view" hidden>
+      <h1 data-i18n="engines.title"></h1>
+      <div id="engNotice" class="notice" data-i18n="engines.notice"></div>
+      <div class="row">
+        <input id="engTag" value="llama-local" maxlength="64">
+        <select id="engTier"><option value="x1">X1 (AVX)</option><option value="x2">X2 (AVX2)</option><option value="x3">X3 (AVX-512)</option><option value="x0">X0</option></select>
+        <button id="impEngine" class="primary" data-i18n="engines.import"></button>
+        <button id="impMock" class="ghost" hidden data-i18n="engines.mock"></button>
+      </div>
+      <div id="engineList"></div>
+    </section>
+  </main>
+</div>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
