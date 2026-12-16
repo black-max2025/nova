@@ -46,27 +46,37 @@ jobs:
           Copy-Item target/release/mock-llama-server.exe portable/NOVA/
           "Portable NOVA LOCAL AI $ver`r`nRun NOVA.exe. Requires Microsoft Edge WebView2 Runtime. Data is stored in %APPDATA%\ai.nova.local." | Out-File portable/NOVA/README.txt
           Compress-Archive portable/NOVA "dist/NOVA-LOCAL-AI_${ver}_x64-portable.zip"
-      - name: Acceptance - silent install, launch, persistence, uninstall
+      - name: Build synthetic GGUF test file (valid header only, not a model)
+        run: cargo run --release -p nova-models --features testutil --example mkgguf -- "$env:RUNNER_TEMP\SYNTHETIC-test-file.gguf"
+      - name: Acceptance - install, first launch, UI/persistence/mock/chat E2E, uninstall keeps data
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          pip install websocket-client
           $setup = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
           $inst = Join-Path $env:RUNNER_TEMP "nova-install"
           Start-Process $setup.FullName -ArgumentList "/S","/D=$inst" -Wait
           $exe = Get-ChildItem $inst -Filter *.exe -Recurse | Where-Object { $_.Name -notmatch "uninstall|mock" } | Select-Object -First 1
           if (-not $exe) { Write-Error "installed app exe not found"; exit 1 }
           if (-not (Test-Path (Join-Path $inst "mock-llama-server.exe"))) { Write-Error "bundled mock backend missing"; exit 1 }
-          $p = Start-Process $exe.FullName -PassThru
-          Start-Sleep -Seconds 12
-          $alive = -not $p.HasExited
-          $db = Get-ChildItem "$env:APPDATA\ai.nova.local" -Recurse -Filter *.db -ErrorAction SilentlyContinue
-          "alive_after_12s=$alive  db_files=$($db.Count)"
-          if ($alive) { Stop-Process -Id $p.Id -Force }
-          if (-not $alive) { Write-Error "app exited early (exit code $($p.ExitCode))"; exit 1 }
-          if ($db.Count -lt 1) { Write-Error "no SQLite database created in app data"; exit 1 }
+          "installed: $($exe.FullName)"
+          $data = "$env:APPDATA\ai.nova.local"
+          python tests/e2e/smoke.py $exe.FullName "$env:RUNNER_TEMP\SYNTHETIC-test-file.gguf" $data 2>&1 | Tee-Object smoke-log.txt
+          $smoke = $LASTEXITCODE
+          Copy-Item smoke-results.json dist/smoke-results.json -ErrorAction SilentlyContinue
+          Get-Process | Where-Object { $_.Name -match "nova-desktop|NOVA|mock-llama|llama-server" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          $before = @(Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
           $un = Get-ChildItem $inst -Filter "uninstall*.exe" | Select-Object -First 1
           Start-Process $un.FullName -ArgumentList "/S" -Wait
-          "ACCEPTANCE_LAUNCH_OK" | Out-File accept.txt
+          Start-Sleep -Seconds 3
+          $appGone = -not (Test-Path $exe.FullName)
+          $after = @(Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
+          $dbKept = @($after | Where-Object { $_ -like "*.db" }).Count -ge 1
+          "uninstall: app_removed=$appGone user_data_files_before=$($before.Count) after=$($after.Count) db_kept=$dbKept"
+          if ($smoke -ne 0) { Write-Error "E2E smoke failed (see smoke-log.txt / smoke-results.json)"; exit 1 }
+          if (-not $appGone) { Write-Error "uninstall did not remove the application"; exit 1 }
+          if (-not $dbKept) { Write-Error "uninstall deleted user data"; exit 1 }
+          "ACCEPTANCE_OK" | Out-File accept.txt
       - name: Checksums, build manifest, release notes
         shell: pwsh
         run: |
@@ -85,4 +95,4 @@ jobs:
         env: { GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
         run: |
           if (-not (Test-Path accept.txt)) { Write-Error "acceptance did not pass"; exit 1 }
-          gh release create "${{ github.ref_name }}" --prerelease --title "NOVA LOCAL AI ${{ github.ref_name }} (alpha)" --notes-file dist/RELEASE_NOTES.md (Get-ChildItem dist -File | ForEach-Object FullName)
+          gh release create "${{ github.ref_name }}" --prerelease --title "NOVA Alpha — Desktop UI and System Shell Preview (${{ github.ref_name }})" --notes-file dist/RELEASE_NOTES.md (Get-ChildItem dist -File | ForEach-Object FullName)

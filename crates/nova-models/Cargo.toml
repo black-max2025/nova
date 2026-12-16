@@ -17,3 +17,7 @@ tempfile.workspace = true
 
 [features]
 testutil = []
+
+[[example]]
+name = "mkgguf"
+required-features = ["testutil"]

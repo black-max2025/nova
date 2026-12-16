@@ -1,4 +1,6 @@
-# NOVA LOCAL AI @VERSION@ — ALPHA (pre-release)
+# NOVA Alpha — Desktop UI and System Shell Preview (@VERSION@)
+
+> **Real LLM inference and a verified X1 (AVX1) engine are not included.**
 
 **This is an alpha. It is not production software and the installer is not code-signed** (Windows SmartScreen will warn).
 
@@ -9,7 +11,7 @@
 - Engine manager: import a local llama.cpp engine folder (recorded as *unverified*), compatibility badge against this CPU.
 - Model manager: import local GGUF files (bounded, validated parsing), memory-fit estimate, load/unload, remove from list (never deletes the file).
 - Chat with streaming, stop, saved conversation history, Normal / Thinking / Automatic modes.
-- Automated release gate: Rust workspace tests; silent install → launch → database created → uninstall on a Windows runner.
+- Automated release gate on a Windows runner: Rust workspace tests; silent install → first launch → database created → AR/EN and dark/light switching → persistence after restart → engine/model native dialogs open and cancel → mock engine + synthetic file → chat reply from the MOCK with banner visible → uninstall removes the app and keeps user data. Results are in `smoke-results.json`.
 
 ## What does NOT work yet / honest limitations
 - **No verified AVX1 (X1) llama.cpp engine is included.** The X1 build is still failing its static instruction scan, so real inference on an Intel Core i5-2400-class CPU is **not** claimed.
