@@ -11,7 +11,7 @@ on:
         default: b13326
   push:
     branches: ["dev/**"]
-    paths: ["engine-build/**", "crates/nova-engine/**", ".github/workflows/engine-build.yml"]
+    paths: ["engine-build/**", "crates/**", "src-tauri/**", "ui/**", ".github/workflows/engine-build.yml"]
 
 permissions:
   contents: read
@@ -132,6 +132,15 @@ jobs:
           python engine-build/sde_inference.py $sde.FullName dist/engine-x1/llama-server.exe model.gguf 2>&1 | Tee-Object sde-generate.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
           "SDE_SNB_OK" | Out-File sde-ok.txt
+      - name: Hand the emulator-verified engine to the test installer job
+        if: ${{ !cancelled() && hashFiles('sde-ok.txt') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-sde-verified
+          retention-days: 2
+          path: |
+            dist/engine-x1/llama-server.exe
+            dist/engine-x1/LICENSE-llama.cpp
       - name: Package + manifest (unsigned)
         # Default condition (success()): only when the instruction scan and both inference tests passed.
         shell: pwsh
@@ -162,3 +171,57 @@ jobs:
             engine-help.txt
             smoke-*.txt
             sde-*.txt
+
+  test-installer:
+    # TEST BUILD ONLY (unsigned, never published as a release): installer with the SDE-verified engine and a
+    # real model, for acceptance on the real reference PC. The instruction scan above remains a failing gate.
+    needs: engine-x1
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4   # fails here if the emulator test did not pass
+        with: { name: engine-sde-verified, path: src-tauri/engine }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "src-tauri -> target" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "20" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Fetch pinned model and write manifest
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/models | Out-Null
+          $m = "src-tauri/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          curl.exe -fL --retry 3 -o $m "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $h = (Get-FileHash $m -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db") { Write-Error "model hash mismatch: $h"; exit 1 }
+          curl.exe -fL --retry 3 -o src-tauri/models/LICENSE-model.txt "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/LICENSE"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          '{"tag":"b13326","tier":"x1"}' | Out-File src-tauri/engine/engine-manifest-x1.json -Encoding ascii
+      - name: Build installer
+        working-directory: src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --config tauri.bundle-ai.conf.json
+      - name: Install, launch, confirm bundled engine and model registered
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          $inst = Join-Path $env:RUNNER_TEMP "nova-install"
+          Start-Process $setup.FullName -ArgumentList "/S","/D=$inst" -Wait
+          $p = Start-Process (Join-Path $inst "nova-desktop.exe") -PassThru
+          Start-Sleep -Seconds 60
+          if ($p.HasExited) { Write-Error "app exited"; exit 1 }
+          Stop-Process -Id $p.Id -Force
+          python tests/e2e/check_bundled.py "$env:APPDATA\ai.nova.local"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $setup.FullName out/NOVA-TEST-BUILD-x64-setup.exe
+          (Get-FileHash out/NOVA-TEST-BUILD-x64-setup.exe -Algorithm SHA256).Hash | Tee-Object out/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-test-installer
+          retention-days: 14
+          compression-level: 0
+          path: out/*

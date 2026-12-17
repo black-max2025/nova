@@ -58,7 +58,7 @@ jobs:
           if (Test-Path (Join-Path $inst "mock-llama-server.exe")) { Write-Error "production build must not contain the mock backend"; exit 1 }
           "installed: $($exe.FullName)"
           $data = "$env:APPDATA\ai.nova.local"
-          python tests/e2e/smoke.py $exe.FullName "$env:RUNNER_TEMP\SYNTHETIC-test-file.gguf" $data 2>&1 | Tee-Object smoke-log.txt
+          python tests/e2e/smoke.py $exe.FullName "$env:RUNNER_TEMP\SYNTHETIC-test-file.gguf" $data --no-ui 2>&1 | Tee-Object smoke-log.txt
           $smoke = $LASTEXITCODE
           Copy-Item smoke-results.json dist/smoke-results.json -ErrorAction SilentlyContinue
           Get-Process | Where-Object { $_.Name -match "nova-desktop|NOVA|mock-llama|llama-server" } | Stop-Process -Force -ErrorAction SilentlyContinue
