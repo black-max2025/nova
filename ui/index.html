@@ -15,6 +15,11 @@
     <button class="nav" data-view="chat" data-i18n="nav.chat"></button>
     <button class="nav" data-view="models" data-i18n="nav.models"></button>
     <button class="nav" data-view="engines" data-i18n="nav.engines"></button>
+    <button class="nav" data-view="files" data-i18n="nav.files"></button>
+    <button class="nav" data-view="apps" data-i18n="nav.apps"></button>
+    <button class="nav" data-view="memory" data-i18n="nav.memory"></button>
+    <button class="nav" data-view="reminders" data-i18n="nav.reminders"></button>
+    <button class="nav" data-view="tables" data-i18n="nav.tables"></button>
     <div class="spacer"></div>
     <div class="tools">
       <button id="btnLang" class="ghost" title="Language"></button>
@@ -47,7 +52,13 @@
         <div class="chatmain">
           <div id="noModel" class="notice" data-i18n="chat.nomodel"></div>
           <div id="msgs" class="msgs"></div>
+          <div id="resCard" class="notice" hidden>
+            <div id="resSummary"></div>
+            <div class="row"><button id="resAllow" class="primary" data-i18n="res.allow"></button><button id="resDeny" class="ghost" data-i18n="res.deny"></button></div>
+          </div>
+          <div id="resSources" class="muted" hidden></div>
           <div class="composer">
+            <button id="btnWeb" class="ghost" data-i18n-title="res.tip" data-i18n="res.btn"></button>
             <select id="mode"><option value="normal" data-i18n="mode.normal"></option><option value="thinking" data-i18n="mode.thinking"></option><option value="automatic" data-i18n="mode.automatic"></option></select>
             <textarea id="input" rows="2" data-i18n-ph="chat.placeholder"></textarea>
             <button id="send" class="primary" data-i18n="chat.send"></button>
@@ -76,9 +87,74 @@
       </div>
       <div id="engineList"></div>
     </section>
+
+    <section id="v-files" class="view" hidden>
+      <h1 data-i18n="files.title"></h1>
+      <div class="row"><button id="fRootR" class="primary" data-i18n="files.addr"></button><button id="fRootW" class="ghost" data-i18n="files.addw"></button></div>
+      <p class="muted" data-i18n="files.note"></p>
+      <div id="fRoots" class="chips"></div>
+      <div class="card"><div class="row">
+        <select id="fRoot"></select>
+        <input id="fExt" size="14" data-i18n-ph="files.ext">
+        <input id="fMin" type="number" min="0" style="width:110px" data-i18n-ph="files.minmb">
+        <input id="fName" size="14" data-i18n-ph="files.name">
+        <button id="fScan" class="primary" data-i18n="files.scan"></button>
+        <button id="fDup" class="ghost" data-i18n="files.dups"></button>
+        <button id="fSpace" class="ghost" data-i18n="files.space"></button>
+      </div>
+      <div class="row">
+        <input id="fOut" size="16" value="archive" maxlength="60"><button id="fZip" class="ghost" data-i18n="files.zip"></button>
+        <input id="fDest" size="14" value="Organized" maxlength="60">
+        <select id="fBy"><option value="ext" data-i18n="files.byext"></option><option value="month" data-i18n="files.bymonth"></option></select>
+        <button id="fOrg" class="ghost" data-i18n="files.org"></button>
+        <button id="fRec" class="danger" data-i18n="files.recycle"></button>
+      </div>
+      <p class="muted" data-i18n="files.hint"></p></div>
+      <div id="fOut2"></div>
+    </section>
+
+    <section id="v-apps" class="view" hidden>
+      <h1 data-i18n="apps.title"></h1>
+      <div class="grid"><div class="card"><h3 data-i18n="apps.cpu"></h3><div id="aCpu" class="big"></div></div><div class="card"><h3 data-i18n="apps.ram"></h3><div id="aRam" class="big"></div></div><div class="card"><h3 data-i18n="apps.procs"></h3><div id="aProcs" class="big"></div></div></div>
+      <div class="row"><select id="aSort"><option value="mem" data-i18n="apps.bymem"></option><option value="cpu" data-i18n="apps.bycpu"></option></select><button id="aRefresh" class="ghost" data-i18n="apps.refresh"></button></div>
+      <div id="aTop" class="card"></div>
+      <h3 data-i18n="apps.approved"></h3>
+      <div class="row"><input id="aName" maxlength="80" data-i18n-ph="apps.name"><button id="aAdd" class="primary" data-i18n="apps.add"></button></div>
+      <p class="muted" data-i18n="apps.note"></p>
+      <div id="aList"></div>
+    </section>
+
+    <section id="v-memory" class="view" hidden>
+      <h1 data-i18n="mem.title"></h1>
+      <p class="muted" data-i18n="mem.note"></p>
+      <div class="row"><input id="mText" size="50" maxlength="2000" data-i18n-ph="mem.text"><input id="mTags" size="16" data-i18n-ph="mem.tags"><button id="mAdd" class="primary" data-i18n="mem.add"></button></div>
+      <div class="row"><input id="mQ" size="30" data-i18n-ph="mem.search"><label><input id="mOn" type="checkbox" checked> <span data-i18n="mem.use"></span></label></div>
+      <div id="mList"></div>
+      <div class="row"><button id="mWipe" class="danger" data-i18n="mem.wipe"></button></div>
+    </section>
+
+    <section id="v-reminders" class="view" hidden>
+      <h1 data-i18n="rem.title"></h1>
+      <div class="row"><input id="rTitle" size="24" maxlength="120" data-i18n-ph="rem.what"><input id="rWhen" type="datetime-local">
+        <select id="rRec"><option value="none" data-i18n="rem.none"></option><option value="daily" data-i18n="rem.daily"></option><option value="weekly" data-i18n="rem.weekly"></option><option value="monthly" data-i18n="rem.monthly"></option></select>
+        <button id="rAdd" class="primary" data-i18n="rem.add"></button></div>
+      <p class="muted" data-i18n="rem.note"></p>
+      <div id="rList"></div>
+    </section>
+
+    <section id="v-tables" class="view" hidden>
+      <h1 data-i18n="tab.title"></h1>
+      <div class="row"><input id="tName" maxlength="80" data-i18n-ph="tab.name"><button id="tNew" class="primary" data-i18n="tab.new"></button><select id="tSel"></select>
+        <button id="tCsv" class="ghost" data-i18n="tab.csv"></button><button id="tXlsx" class="ghost" data-i18n="tab.xlsx"></button><button id="tDel" class="danger" data-i18n="tab.del"></button></div>
+      <p class="muted" data-i18n="tab.note"></p>
+      <div class="row"><button id="tAddCol" class="ghost" data-i18n="tab.addcol"></button><button id="tAddRow" class="ghost" data-i18n="tab.addrow"></button><button id="tSave" class="primary" data-i18n="tab.save"></button></div>
+      <div id="tGrid" style="overflow:auto"></div>
+    </section>
   </main>
 </div>
 <script src="i18n.js"></script>
+<script src="i18n-features.js"></script>
 <script src="app.js"></script>
+<script src="features.js"></script>
 </body>
 </html>

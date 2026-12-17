@@ -39,3 +39,5 @@ input,select,textarea{background:var(--panel);color:var(--fg);border:1px solid v
 .msg.user{align-self:flex-end;background:var(--acc);color:#04121f}.msg.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--bd)}
 .msg small{display:block;color:var(--muted);margin-top:4px}.msg details{color:var(--muted);margin-bottom:6px}
 .composer{display:flex;gap:8px;align-items:flex-end;padding-top:10px}.composer textarea{flex:1;resize:none;unicode-bidi:plaintext}
+table input{width:130px}th input{font-weight:600}td,th{padding:2px}
+a{color:var(--acc)}#resSources{margin:6px 0}

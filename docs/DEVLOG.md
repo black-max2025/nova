@@ -24,3 +24,9 @@ These are NOT Windows results. The Windows CI job has not run yet.
 - Windows CI (run 49672461590, 5ed6d44): audit 8, hw 13, policy 36, db 8, models 6, engine 8 supervisor, core 11 tests passed on Windows Server; ci (Linux+Windows) green. Artifact upload failed only because the repo artifact storage quota is exhausted (uploads now non-fatal, retention 2 days).
 - Engine X1 build is NOT verified. Findings so far: MSVC cl emits runtime-dispatched (`cmp __isa_available,5/6`) AVX2/AVX-512 auto-vectorized loops (vpmullq, vpsravd) even with /arch:AVX; `/Qvec-` is not a valid cl option; dr_flac lzcnt is guarded by upstream cpuid flag (source-verified); scanner fixed to exact BMI mnemonics (andnps false positive). Moving to the clang bundled with Visual Studio (matches the STL; the earlier standalone clang 20 failed STL1000, bypass macro removed).
 - Not claimed: real i5-2400 compatibility.
+
+## 2026-12-17
+- Billing blocker: GitHub refuses to start jobs (payments failed / spending limit). No Windows CI for 3cb299f and later.
+- nova-web: SSRF/rebinding/redirect/peer-IP/streaming tests added; resolver policy injectable only under cfg(test).
+- Engine: WUFFS_CONFIG__AVOID_CPU_ARCH added to X1 flags (upstream switch). Dynamic CRT is a separate undecided item; scanner untouched.
+- nova-core feature layer + Tauri commands + UI pages (Files, Apps & system, Memory, Reminders, Tables, web research in chat); secret detector and wipe for memory.

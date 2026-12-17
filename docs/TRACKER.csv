@@ -69,79 +69,79 @@ CHT-011,P0,not started,not run,
 CHT-012,P0,not started,not run,
 CHT-013,P1,not started,not run,
 CHT-014,P1,not started,not run,
-MEM-001,P0,not started,not run,
-MEM-002,P1,not started,not run,
+MEM-001,P0,core implemented,unit: nova-db migrations+integrity (Windows+Linux CI earlier),nova-db
+MEM-002,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,"nova-db features.rs, nova-core features.rs, ui Memory page (kind fixed to note)"
 MEM-003,P1,not started,not run,
-MEM-004,P0,not started,not run,
-MEM-005,P1,not started,not run,
-MEM-006,P1,not started,not run,
+MEM-004,P0,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,secret_check in nova-core features.rs; test secret_detector_blocks_secrets_but_allows_normal_notes
+MEM-005,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,FTS5 unicode61 remove_diacritics; Arabic search test; chat injection splits words; no Arabic letter-variant normalisation yet
+MEM-006,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,"memory injected as a system note (5 notes max, no token budget, NOT yet shown to user)"
 MEM-007,P1,not started,not run,
-MEM-008,P1,not started,not run,
-MEM-009,P0,not started,not run,
+MEM-008,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,global switch + typed-DELETE wipe done; per-chat disable not done
+MEM-009,P0,core implemented,by design: no embedding model,-
 MEM-010,P1,not started,not run,
-MON-001,P0,not started,not run,
-MON-002,P0,not started,not run,
+MON-001,P0,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-system SystemMonitor + Apps page; values are sysinfo measurements
+MON-002,P0,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-system overview
 MON-003,P0,not started,not run,
-MON-004,P0,not started,not run,
+MON-004,P0,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-system top()
 MON-005,P1,not started,not run,
 MON-006,P0,not started,not run,
 MON-007,P1,not started,not run,
-APP-001,P1,not started,not run,
-APP-002,P1,not started,not run,
-APP-003,P1,not started,not run,
-APP-004,P1,not started,not run,
+APP-001,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,allowlist with path+SHA-256 done; signer info not done
+APP-002,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,"no shell, no args, hash re-checked, native dialog approval; test app_launch_requires_native_approval_and_pinned_hash (unix)"
+APP-003,P1,partial,not run,open_link validates http(s) via nova-web; opens via explorer.exe on Windows (untested on Windows)
+APP-004,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,status(pid) for NOVA-started processes only
 APP-005,P1,not started,not run,
 APP-006,P1,not started,not run,
 APP-007,P1,not started,not run,
-APP-008,P1,not started,not run,
+APP-008,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,native-dialog approval; own children only; graceful-first and critical-process list not done
 APP-009,P1,not started,not run,
-FIL-001,P0,not started,not run,
+FIL-001,P0,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,folder via native picker; write roots need extra native confirmation; roots are session-only (not persisted)
 FIL-002,P0,partial,"unit: lexical corpus + symlink tests, Linux only",crates/nova-policy/src/path_guard.rs
-FIL-003,P1,not started,not run,
+FIL-003,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,"list/filter by ext,name,size; no categorise/sort UI"
 FIL-004,P1,not started,not run,
-FIL-005,P1,not started,not run,
+FIL-005,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,organize via plan+approval; no copy/mkdir UI; collision policy = never overwrite
 FIL-006,P1,not started,not run,
-FIL-007,P1,not started,not run,
-FIL-008,P1,not started,not run,
-FIL-009,P1,not started,not run,
-FIL-010,P1,not started,not run,
-FIL-011,P1,not started,not run,
-FIL-012,P1,not started,not run,
-FIL-013,P1,not started,not run,
-FIL-014,P0,not started,not run,
-FIL-015,P1,not started,not run,
+FIL-007,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,organize_plan preview in confirm + native approval
+FIL-008,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-files find_duplicates size->64KiB->SHA-256
+FIL-009,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,report + manual selection; keep-one invariant not enforced in UI
+FIL-010,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,ZIP of selected files; no progress/cancel; no folder ZIP
+FIL-011,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,fs_zip_run verifies CRC + SHA-256 after creation
+FIL-012,P1,core implemented,unit tests Linux,safe_extract in nova-files; no UI command yet
+FIL-013,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,saved_bytes from measured sizes
+FIL-014,P0,partial,Recycle Bin path not run on Windows,recycle via SHFileOperationW; identity+hash re-check; Windows execution untested
+FIL-015,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,sources never deleted by ZIP
 FIL-016,P1,not started,not run,
 FIL-017,P1,not started,not run,
 FIL-018,P1,not started,not run,
-NET-001,P1,not started,not run,
-NET-002,P1,not started,not run,
-NET-003,P1,not started,not run,
-NET-004,P1,not started,not run,
-NET-005,P1,not started,not run,
+NET-001,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,approval card shows query; run refused without matching approval; test research_approval_is_bound_to_the_query
+NET-002,P1,partial,not run,DuckDuckGo HTML only; no provider configuration
+NET-003,P1,partial,parser tests only; LIVE SEARCH NOT VERIFIED,titles + source links shown in chat; snippets not shown
+NET-004,P1,implemented (core+UI),"unit tests pass on Linux (rebinding, redirects, peer IP, streaming cap)",nova-web
+NET-005,P1,partial,not run,"text extracted; summarisation is the normal chat model with untrusted block, NOT a tool-less quarantined call"
 NET-006,P1,not started,not run,
-NET-007,P1,not started,not run,
-NET-008,P1,not started,not run,
+NET-007,P1,partial,unit tests,"untrusted wrapping, sanitisation, flags; taint downgrade not wired (all writes need native approval anyway)"
+NET-008,P1,partial,not run on Windows,open_link
 NET-009,P1,not started,not run,
 NET-010,P1,not started,not run,
-NET-011,P1,not started,not run,
+NET-011,P1,partial,not run,ureq rustls (tls feature); certificate verification default; no bypass
 NET-012,P1,not started,not run,
-BRW-001,P1,not started,not run,
+BRW-001,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-web validate_url rejects other schemes and credentials; open uses explorer.exe
 BRW-002,P1,not started,not run,
 BRW-003,P1,not started,not run,
-BRW-004,P1,not started,not run,
-REM-001,P1,not started,not run,
-REM-002,P1,not started,not run,
+BRW-004,P1,core implemented,by design,no browser-tab claims anywhere
+REM-001,P1,implemented (core+UI),unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,nova-db + scheduler thread in shell
+REM-002,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,"daily/weekly/monthly; interval supported in core, not offered in UI"
 REM-003,P1,not started,not run,
-REM-004,P1,not started,not run,
+REM-004,P1,partial,NOT verified on Windows,tauri-plugin-notification toast
 REM-005,P1,not started,not run,
-REM-006,P1,not started,not run,
+REM-006,P1,partial,not run,last_fired kept; no history/snooze UI
 REM-007,P1,not started,not run,
 REM-008,P1,not started,not run,
 REM-009,P1,not started,not run,
-EXP-001,P1,not started,not run,
+EXP-001,P1,partial,unit tests pass on Linux only; Windows CI blocked by billing; no UI E2E yet,editable table; not sortable/filterable
 EXP-002,P1,not started,not run,
-EXP-003,P1,not started,not run,
-EXP-004,P1,not started,not run,
+EXP-003,P1,implemented (core+UI),unit tests pass (Linux + CI earlier),nova-export
+EXP-004,P1,implemented (core+UI),unit tests pass (read back with calamine),nova-export
 EXP-005,P1,not started,not run,
 EXP-006,P1,not started,not run,
 EXP-007,P1,not started,not run,

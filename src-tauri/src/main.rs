@@ -2,6 +2,8 @@
 //! Thin command layer. All policy, validation and persistence live in nova-core; the UI never supplies
 //! filesystem paths (engine/model locations come only from native dialogs opened here).
 
+mod cmds;
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -12,14 +14,16 @@ use serde::Serialize;
 use sysinfo::System;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
+use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 
-struct App {
-    core: Arc<Core>,
+pub struct App {
+    pub core: Arc<Core>,
     sys: Mutex<System>,
 }
 
-type R<T> = Result<T, NovaError>;
+pub type R<T> = Result<T, NovaError>;
 
 #[derive(Serialize)]
 struct AppInfo {
@@ -77,7 +81,7 @@ fn monitor(app: State<App>) -> Monitor {
 
 #[tauri::command]
 fn setting_get(app: State<App>, key: String) -> R<Option<serde_json::Value>> {
-    if !matches!(key.as_str(), "lang" | "theme") {
+    if !matches!(key.as_str(), "lang" | "theme" | "memory_enabled") {
         return Err(NovaError::new(ErrorCode::E_VALIDATION, "settings.unknown_key"));
     }
     app.core.db.lock().unwrap().setting_get(&key)
@@ -88,6 +92,7 @@ fn setting_set(app: State<App>, key: String, value: serde_json::Value) -> R<()> 
     let ok = match key.as_str() {
         "lang" => matches!(value.as_str(), Some("ar") | Some("en")),
         "theme" => matches!(value.as_str(), Some("dark") | Some("light")),
+        "memory_enabled" => value.is_boolean(),
         _ => false,
     };
     if !ok {
@@ -219,7 +224,7 @@ fn msg_list(app: State<App>, conv_id: i64) -> R<Vec<nova_db::Message>> {
 }
 
 #[tauri::command]
-async fn chat_send(state: State<'_, App>, conv_id: i64, text: String, mode: String, on_event: Channel<UiChatEvent>) -> R<i64> {
+async fn chat_send(state: State<'_, App>, conv_id: i64, text: String, mode: String, research_id: Option<String>, on_event: Channel<UiChatEvent>) -> R<i64> {
     let m = match mode.as_str() {
         "thinking" => ThinkMode::Thinking,
         "automatic" => ThinkMode::Automatic,
@@ -227,7 +232,8 @@ async fn chat_send(state: State<'_, App>, conv_id: i64, text: String, mode: Stri
     };
     let core = state.core.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        core.chat_send(conv_id, &text, m, |e| {
+        let web = research_id.and_then(|id| core.research_take(&id));
+        core.chat_send_with(conv_id, &text, m, web, |e| {
             let _ = on_event.send(e);
         })
     })
@@ -243,11 +249,26 @@ fn chat_stop(app: State<App>) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             std::fs::create_dir_all(&dir)?;
             let core = Core::open(&dir).map_err(|e| format!("{:?}: {}", e.code, e.message_key))?;
-            app.manage(App { core: Arc::new(core), sys: Mutex::new(System::new()) });
+            let core = Arc::new(core);
+            app.manage(App { core: core.clone(), sys: Mutex::new(System::new()) });
+            // Reminder scheduler: fires due reminders (overdue ones from while NOVA was closed collapse into one each),
+            // shows a native notification and tells the UI so the list refreshes.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || loop {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                if let Ok(due) = core.reminders_fire_due(now) {
+                    for r in due {
+                        let shown = handle.notification().builder().title(&r.title).body(if r.body.is_empty() { "NOVA reminder" } else { &r.body }).show();
+                        let _ = handle.emit("reminder-fired", serde_json::json!({"id": r.id, "title": r.title, "notified": shown.is_ok()}));
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(15));
+            });
             Ok(())
         })
         .on_window_event(|w, ev| {
@@ -260,7 +281,14 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             app_info, monitor, setting_get, setting_set, engine_import, engine_list, engine_import_mock, model_import,
             model_list, model_unregister, model_load, model_unload, engine_status, conv_create, conv_list, conv_rename,
-            conv_delete, msg_list, chat_send, chat_stop
+            conv_delete, msg_list, chat_send, chat_stop,
+            cmds::fs_root_add, cmds::fs_roots, cmds::fs_scan, cmds::fs_duplicates, cmds::fs_space_report, cmds::fs_zip,
+            cmds::fs_zip_verify, cmds::fs_organize_plan, cmds::fs_organize_apply, cmds::fs_recycle_plan, cmds::fs_recycle,
+            cmds::sys_overview, cmds::sys_top, cmds::app_register, cmds::app_list, cmds::app_remove, cmds::app_launch,
+            cmds::proc_status, cmds::proc_stop, cmds::memory_add, cmds::memory_update, cmds::memory_delete, cmds::memory_list, cmds::memory_wipe,
+            cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
+            cmds::table_list, cmds::table_get, cmds::table_delete, cmds::table_export, cmds::research_request,
+            cmds::research_run, cmds::open_link
         ])
         .run(tauri::generate_context!())
         .expect("error while running NOVA");

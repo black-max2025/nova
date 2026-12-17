@@ -167,7 +167,7 @@ async function send() {
     else if (ev.kind === "failed") toast(errText({ code: ev.code, message_key: ev.message_key }), true);
     fill(ab, live); $("msgs").scrollTop = $("msgs").scrollHeight;
   };
-  try { await invoke("chat_send", { convId: S.conv, text, mode: $("mode").value, onEvent: ch }); }
+  try { const rid = S.researchId || null; S.researchId = null; await invoke("chat_send", { convId: S.conv, text, mode: $("mode").value, researchId: rid, onEvent: ch }); }
   catch (e) { toast(errText(e), true); }
   S.busy = false; $("send").hidden = false; $("stop").hidden = true; refreshStatus(); loadConvs();
 }

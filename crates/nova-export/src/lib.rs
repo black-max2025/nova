@@ -12,7 +12,11 @@ fn e(code: ErrorCode, k: &str) -> NovaError {
 }
 
 fn check(cols: &[String], rows: &[Vec<String>]) -> NovaResult<()> {
-    if cols.is_empty() || cols.len() > 16_000 || rows.len() > MAX_ROWS || rows.iter().any(|r| r.len() != cols.len()) {
+    if cols.is_empty()
+        || cols.len() > 16_000
+        || rows.len() > MAX_ROWS
+        || rows.iter().any(|r| r.len() != cols.len())
+    {
         return Err(e(ErrorCode::E_VALIDATION, "export.bad_table"));
     }
     Ok(())
@@ -37,7 +41,13 @@ fn csv_field(s: &str) -> String {
 
 pub fn csv_string(cols: &[String], rows: &[Vec<String>]) -> String {
     let mut out = String::new();
-    let line = |cells: &[String]| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(",");
+    let line = |cells: &[String]| {
+        cells
+            .iter()
+            .map(|c| csv_field(c))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     out.push_str(&line(cols));
     out.push_str("\r\n");
     for r in rows {
@@ -55,26 +65,54 @@ fn create_new(guard: &PathGuard, path: &str) -> NovaResult<std::path::PathBuf> {
     Ok(p)
 }
 
-pub fn export_csv(guard: &PathGuard, path: &str, cols: &[String], rows: &[Vec<String>]) -> NovaResult<u64> {
+pub fn export_csv(
+    guard: &PathGuard,
+    path: &str,
+    cols: &[String],
+    rows: &[Vec<String>],
+) -> NovaResult<u64> {
     check(cols, rows)?;
     let p = create_new(guard, path)?;
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&p).map_err(|_| e(ErrorCode::E_INTERNAL, "export.io"))?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&p)
+        .map_err(|_| e(ErrorCode::E_INTERNAL, "export.io"))?;
     let body = csv_string(cols, rows);
-    f.write_all(b"\xEF\xBB\xBF").and_then(|_| f.write_all(body.as_bytes())).and_then(|_| f.sync_all()).map_err(|_| e(ErrorCode::E_INTERNAL, "export.io"))?;
+    f.write_all(b"\xEF\xBB\xBF")
+        .and_then(|_| f.write_all(body.as_bytes()))
+        .and_then(|_| f.sync_all())
+        .map_err(|_| e(ErrorCode::E_INTERNAL, "export.io"))?;
     Ok(std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0))
 }
 
-pub fn export_xlsx(guard: &PathGuard, path: &str, sheet: &str, cols: &[String], rows: &[Vec<String>]) -> NovaResult<u64> {
+pub fn export_xlsx(
+    guard: &PathGuard,
+    path: &str,
+    sheet: &str,
+    cols: &[String],
+    rows: &[Vec<String>],
+) -> NovaResult<u64> {
     check(cols, rows)?;
     let p = create_new(guard, path)?;
     let mut wb = rust_xlsxwriter::Workbook::new();
-    let name: String = sheet.chars().filter(|c| !"[]:*?/\\".contains(*c)).take(31).collect();
+    let name: String = sheet
+        .chars()
+        .filter(|c| !"[]:*?/\\".contains(*c))
+        .take(31)
+        .collect();
     let ws = wb.add_worksheet();
-    ws.set_name(if name.trim().is_empty() { "Sheet1" } else { name.trim() }).map_err(|_| e(ErrorCode::E_VALIDATION, "export.bad_sheet_name"))?;
+    ws.set_name(if name.trim().is_empty() {
+        "Sheet1"
+    } else {
+        name.trim()
+    })
+    .map_err(|_| e(ErrorCode::E_VALIDATION, "export.bad_sheet_name"))?;
     let bold = rust_xlsxwriter::Format::new().set_bold();
     let werr = |_| e(ErrorCode::E_INTERNAL, "export.xlsx");
     for (c, h) in cols.iter().enumerate() {
-        ws.write_string_with_format(0, c as u16, h, &bold).map_err(werr)?;
+        ws.write_string_with_format(0, c as u16, h, &bold)
+            .map_err(werr)?;
     }
     for (r, row) in rows.iter().enumerate() {
         for (c, v) in row.iter().enumerate() {
@@ -83,7 +121,8 @@ pub fn export_xlsx(guard: &PathGuard, path: &str, sheet: &str, cols: &[String], 
         }
     }
     ws.autofit();
-    wb.save(&p).map_err(|_| e(ErrorCode::E_INTERNAL, "export.xlsx"))?;
+    wb.save(&p)
+        .map_err(|_| e(ErrorCode::E_INTERNAL, "export.xlsx"))?;
     Ok(std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0))
 }
 

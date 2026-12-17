@@ -216,3 +216,39 @@ fn app_launch_requires_native_approval_and_pinned_hash() {
     assert!(c.app_launch(&ap2.id, app.id).is_err());
     let _ = Risk::High;
 }
+
+#[test]
+fn secret_detector_blocks_secrets_but_allows_normal_notes() {
+    let d = tempfile::tempdir().unwrap();
+    let c = core(d.path());
+    for bad in [
+        "my password: Hunter2!x",
+        "password = s3cretPass",
+        "card 4111 1111 1111 1111 expires 12/30",
+        "4111-1111-1111-1111",
+        "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        "key sk-proj-abcdefghijklmnopqrstuv",
+        "AKIAIOSFODNN7EXAMPLE",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+        "-----BEGIN RSA PRIVATE KEY----- MIIE... -----END RSA PRIVATE KEY-----",
+        "كلمة المرور: abc12345",
+        "d41d8cd98f00b204e9800998ecf8427e0123",
+    ] {
+        assert!(c.memory_add("note", bad, "").is_err(), "should block: {bad}");
+    }
+    for good in [
+        "I prefer short answers",
+        "My phone case is blue, order 12345",
+        "I need a password manager recommendation",
+        "تاريخ الميلاد ١٠ مايو",
+        "Meeting at 4111 Main Street",
+    ] {
+        assert!(
+            c.memory_add("note", good, "").is_ok(),
+            "should allow: {good}"
+        );
+    }
+    assert!(c.memory_wipe("delete please").is_err());
+    assert_eq!(c.memory_wipe("DELETE").unwrap(), 5);
+    assert!(c.memory_list(None).unwrap().is_empty());
+}

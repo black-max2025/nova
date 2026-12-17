@@ -46,6 +46,7 @@ pub struct FeatureState {
     roots: Mutex<Vec<(String, bool)>>,
     monitor: Mutex<SystemMonitor>,
     web: Web,
+    research_cache: Mutex<HashMap<String, String>>,
 }
 
 impl FeatureState {
@@ -60,6 +61,7 @@ impl FeatureState {
             roots: Mutex::new(vec![]),
             monitor: Mutex::new(SystemMonitor::new()),
             web: Web::new(),
+            research_cache: Mutex::new(HashMap::new()),
         })
     }
 }
@@ -510,6 +512,8 @@ impl Core {
     // ================= memory =================
 
     pub fn memory_add(&self, kind: &str, text: &str, tags: &str) -> NovaResult<i64> {
+        secret_check(text)?;
+        secret_check(tags)?;
         let id = self
             .db
             .lock()
@@ -519,9 +523,30 @@ impl Core {
         Ok(id)
     }
     pub fn memory_update(&self, id: i64, text: &str, tags: &str) -> NovaResult<()> {
+        secret_check(text)?;
+        secret_check(tags)?;
         self.db.lock().unwrap().memory_update(id, text, tags)?;
         self.audit("memory.update", "executed", json!({"id": id}), "ok");
         Ok(())
+    }
+    /// Delete ALL memory notes. Requires the exact typed confirmation `DELETE` (MEM-008).
+    pub fn memory_wipe(&self, typed: &str) -> NovaResult<usize> {
+        if typed.trim() != "DELETE" {
+            return Err(e(ErrorCode::E_VALIDATION, "memory.confirm_mismatch"));
+        }
+        let ids: Vec<i64> = self
+            .db
+            .lock()
+            .unwrap()
+            .memory_list()?
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        for id in &ids {
+            self.db.lock().unwrap().memory_delete(*id)?;
+        }
+        self.audit("memory.wipe", "executed", json!({"n": ids.len()}), "ok");
+        Ok(ids.len())
     }
     pub fn memory_delete(&self, id: i64) -> NovaResult<()> {
         self.db.lock().unwrap().memory_delete(id)?;
@@ -710,6 +735,11 @@ impl Core {
         }
         let flagged = pages.iter().any(|p| !p.injection_flags.is_empty());
         let block = nova_web::untrusted_block(&pages);
+        self.feat
+            .research_cache
+            .lock()
+            .unwrap()
+            .insert(approval_id.to_string(), block.clone());
         self.done("web.research", json!({"query": q, "hits": hits.len(), "pages": pages.len(), "injection_flagged": flagged}), "ok");
         Ok(ResearchResult {
             query: q.into(),
@@ -720,4 +750,106 @@ impl Core {
             injection_flagged: flagged,
         })
     }
+
+    /// Take (once) the untrusted web block produced by `research_run` for use in the next chat turn.
+    pub fn research_take(&self, approval_id: &str) -> Option<String> {
+        self.feat.research_cache.lock().unwrap().remove(approval_id)
+    }
+}
+
+fn luhn(d: &[u8]) -> bool {
+    let mut sum = 0;
+    for (i, x) in d.iter().rev().enumerate() {
+        let mut v = *x as u32;
+        if i % 2 == 1 {
+            v *= 2;
+            if v > 9 {
+                v -= 9;
+            }
+        }
+        sum += v;
+    }
+    sum % 10 == 0
+}
+
+/// MEM-004: refuse to store passwords, API keys/tokens, private keys and payment-card numbers. Conservative: a false
+/// positive only asks the user to rephrase; a false negative would store a secret.
+pub fn secret_check(text: &str) -> NovaResult<()> {
+    let low = text.to_lowercase();
+    let bad = |k: &str| Err(e(ErrorCode::E_VALIDATION, k));
+    if low.contains("-----begin") && low.contains("key-----") {
+        return bad("memory.secret_private_key");
+    }
+    for kw in [
+        "password",
+        "passwd",
+        "passphrase",
+        "api key",
+        "apikey",
+        "secret key",
+        "access token",
+        "bearer ",
+        "كلمة المرور",
+        "كلمة السر",
+        "رمز الدخول",
+        "الرقم السري",
+    ] {
+        if let Some(i) = low.find(kw) {
+            // keyword followed (within a short window) by something that looks like a value
+            let rest: String = low[i + kw.len()..].chars().take(40).collect();
+            if rest.chars().any(|c| matches!(c, ':' | '=' | '؟' | ' '))
+                && rest.split_whitespace().any(|w| {
+                    w.trim_matches(|c: char| !c.is_alphanumeric())
+                        .chars()
+                        .count()
+                        >= 4
+                        && w.chars()
+                            .any(|c| c.is_ascii_digit() || "!@#$%^&*".contains(c))
+                })
+            {
+                return bad("memory.secret_password");
+            }
+        }
+    }
+    for tok in
+        text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '"' | '\'' | '(' | ')'))
+    {
+        let t = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
+        if t.starts_with("sk-") && t.len() >= 20
+            || t.starts_with("ghp_")
+            || t.starts_with("gho_")
+            || t.starts_with("github_pat_")
+            || t.starts_with("xox") && t.len() > 20
+            || t.starts_with("AKIA") && t.len() == 20
+            || t.starts_with("AIza") && t.len() > 30
+            || t.starts_with("eyJ") && t.matches('.').count() == 2
+        {
+            return bad("memory.secret_token");
+        }
+        if t.len() >= 32
+            && t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && t.chars().any(|c| c.is_ascii_digit())
+            && t.chars().any(|c| c.is_ascii_alphabetic())
+        {
+            return bad("memory.secret_token");
+        }
+    }
+    // payment cards: any run of 13-19 digits (spaces/dashes allowed) that passes Luhn
+    let mut digits: Vec<u8> = vec![];
+    let mut flush = |d: &mut Vec<u8>| -> bool {
+        let hit = (13..=19).contains(&d.len()) && luhn(d);
+        d.clear();
+        hit
+    };
+    for c in text.chars().chain(std::iter::once('\n')) {
+        if let Some(v) = c.to_digit(10) {
+            digits.push(v as u8);
+        } else if c == ' ' || c == '-' {
+            continue;
+        } else if flush(&mut digits) {
+            return bad("memory.secret_card");
+        }
+    }
+    Ok(())
 }

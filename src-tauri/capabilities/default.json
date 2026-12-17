@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Minimal: the UI may call NOVA commands and receive events. No fs/shell/http plugin access; file dialogs are opened by Rust only.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "notification:default"]
 }
