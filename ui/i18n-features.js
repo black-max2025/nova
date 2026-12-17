@@ -43,3 +43,21 @@ Object.assign(I18N.ar, {
   "tab.addcol": "+ عمود", "tab.addrow": "+ صف", "tab.save": "حفظ", "tab.saved": "تم الحفظ.", "tab.exported": "تم التصدير إلى {p}", "tab.delq": "حذف هذا الجدول؟", "tab.none": "لا توجد جداول.",
   "err.E_PERM_DENIED": "تم الرفض.", "err.E_APPROVAL_REQUIRED": "الموافقة غير موجودة أو لا تطابق هذا الإجراء.", "err.E_APPROVAL_EXPIRED": "انتهت صلاحية الموافقة. حاول مرة أخرى.", "err.E_NET_BLOCKED": "تم حظر طلب الإنترنت أو فشل."
 });
+Object.assign(I18N.en, {
+  "setup.title": "Set up a model", "setup.intro": "NOVA ships without an AI model. Choose one to start chatting.",
+  "setup.import": "Use a model you already have", "setup.importNote": "Pick a local GGUF file. NOVA reads its details and estimates memory use before loading.",
+  "setup.download": "Download a model", "setup.downloadNote": "Nothing is downloaded until you approve it. The file is checked against a published SHA-256.",
+  "setup.get": "Download…", "setup.recommended": "recommended starting point", "setup.skip": "Not now",
+  "models.need": "needs about {v} RAM (estimate)", "models.needUnknown": "RAM need unknown", "models.engineOk": "engine available",
+  "models.engineMissing": "no compatible engine", "models.thinking": "thinking (declared)", "models.tools": "tools (declared)",
+  "models.measured": "measured on this PC: {v} tok/s", "models.unmeasured": "speed not measured on this PC",
+});
+Object.assign(I18N.ar, {
+  "setup.title": "إعداد نموذج", "setup.intro": "يأتي NOVA بدون نموذج ذكاء اصطناعي. اختر نموذجًا لبدء المحادثة.",
+  "setup.import": "استخدام نموذج موجود لديك", "setup.importNote": "اختر ملف GGUF من جهازك. يقرأ NOVA بياناته ويقدّر استهلاك الذاكرة قبل التحميل.",
+  "setup.download": "تنزيل نموذج", "setup.downloadNote": "لا يتم تنزيل أي شيء قبل موافقتك. يتم التحقق من الملف ببصمة SHA-256 منشورة.",
+  "setup.get": "تنزيل…", "setup.recommended": "نقطة بداية موصى بها", "setup.skip": "ليس الآن",
+  "models.need": "يحتاج تقريبًا {v} من الذاكرة (تقدير)", "models.needUnknown": "الذاكرة المطلوبة غير معروفة", "models.engineOk": "المحرك متاح",
+  "models.engineMissing": "لا يوجد محرك متوافق", "models.thinking": "التفكير (حسب الملف)", "models.tools": "الأدوات (حسب الملف)",
+  "models.measured": "السرعة المقاسة على هذا الجهاز: {v} رمز/ث", "models.unmeasured": "لم تُقس السرعة على هذا الجهاز",
+});

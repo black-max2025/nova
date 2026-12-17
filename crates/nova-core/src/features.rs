@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -47,6 +48,8 @@ pub struct FeatureState {
     monitor: Mutex<SystemMonitor>,
     web: Web,
     research_cache: Mutex<HashMap<String, String>>,
+    download: Mutex<()>,
+    download_cancel: AtomicBool,
 }
 
 impl FeatureState {
@@ -62,8 +65,22 @@ impl FeatureState {
             monitor: Mutex::new(SystemMonitor::new()),
             web: Web::new(),
             research_cache: Mutex::new(HashMap::new()),
+            download: Mutex::new(()),
+            download_cancel: AtomicBool::new(false),
         })
     }
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct CatalogModel {
+    pub id: String,
+    pub name: String,
+    pub file: String,
+    pub url: String,
+    pub page: String,
+    pub size: u64,
+    pub sha256: String,
+    pub recommended: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -705,6 +722,81 @@ impl Core {
             "ok",
         );
         Ok(n)
+    }
+
+    // ================= model download =================
+
+    /// Approved download sources (data file, not an exhaustive list: any local GGUF can be imported).
+    pub fn model_catalog(&self) -> Vec<CatalogModel> {
+        serde_json::from_str(include_str!("../models-catalog.json")).expect("catalog is valid")
+    }
+
+    fn catalog_entry(&self, id: &str) -> NovaResult<CatalogModel> {
+        self.model_catalog()
+            .into_iter()
+            .find(|m| m.id == id)
+            .ok_or_else(|| e(ErrorCode::E_NOT_FOUND, "catalog.unknown_model"))
+    }
+
+    pub fn model_download_request(&self, id: &str) -> NovaResult<ApprovalView> {
+        let m = self.catalog_entry(id)?;
+        let summary = format!(
+            "Download {} ({:.2} GB) from\n{}\nSHA-256 {}",
+            m.name,
+            m.size as f64 / 1e9,
+            m.url,
+            m.sha256
+        );
+        Ok(self.approval_request(
+            "model.download",
+            json!({"id": m.id, "url": m.url, "size": m.size, "sha256": m.sha256}),
+            Risk::High,
+            &summary,
+        ))
+    }
+
+    /// Runs only after the native-dialog approval. Verifies size and SHA-256, then registers the model.
+    pub fn model_download_run(
+        &self,
+        approval: &str,
+        id: &str,
+        progress: impl FnMut(u64, u64),
+    ) -> NovaResult<nova_db::ModelRow> {
+        let m = self.catalog_entry(id)?;
+        self.consume(
+            approval,
+            "model.download",
+            &json!({"id": m.id, "url": m.url, "size": m.size, "sha256": m.sha256}),
+        )?;
+        let _one = self
+            .feat
+            .download
+            .try_lock()
+            .map_err(|_| e(ErrorCode::E_CONFLICT, "download.busy"))?;
+        self.feat.download_cancel.store(false, Ordering::Relaxed);
+        let dir = self.data_dir.join("models");
+        std::fs::create_dir_all(&dir)
+            .map_err(|_| e(ErrorCode::E_INTERNAL, "io.create_dir_failed"))?;
+        let dest = dir.join(&m.file);
+        if !dest.exists() {
+            Web::new().download(
+                &m.url,
+                &dest,
+                m.size,
+                &m.sha256,
+                &self.feat.download_cancel,
+                progress,
+            )?;
+        } else if nova_models::sha256_file(&dest)? != m.sha256 {
+            return Err(e(ErrorCode::E_CONFLICT, "download.existing_file_differs"));
+        }
+        let row = self.model_import(&dest)?;
+        self.done("model.download", json!({"id": m.id}), "ok");
+        Ok(row)
+    }
+
+    pub fn model_download_cancel(&self) {
+        self.feat.download_cancel.store(true, Ordering::Relaxed);
     }
 
     // ================= research =================

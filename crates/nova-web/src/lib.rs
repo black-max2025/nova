@@ -2,6 +2,8 @@
 //! instruction-like text, and wrapped in explicit delimiters before it can reach a model. Network access to private,
 //! loopback and link-local addresses is refused at DNS-resolution time (every redirect hop is re-resolved).
 //! Callers must obtain user approval BEFORE calling `search` or `fetch_page` (enforced in nova-core).
+mod download;
+
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
@@ -123,6 +125,7 @@ pub struct SearchHit {
 
 pub struct Web {
     agent: ureq::Agent,
+    large: ureq::Agent,
     strict: bool,
 }
 
@@ -141,6 +144,14 @@ impl Web {
         Self::build(lookup, allow, false)
     }
     fn build(lookup: Lookup, allow: fn(IpAddr) -> bool, strict: bool) -> Self {
+        let large = Self::large_agent(
+            ureq::AgentBuilder::new()
+                .resolver(PolicyResolver {
+                    lookup: lookup.clone(),
+                    allow,
+                })
+                .user_agent(UA),
+        );
         let agent = ureq::AgentBuilder::new()
             .resolver(PolicyResolver { lookup, allow })
             .redirects(4)
@@ -148,7 +159,11 @@ impl Web {
             .timeout(Duration::from_secs(20))
             .user_agent(UA)
             .build();
-        Self { agent, strict }
+        Self {
+            agent,
+            large,
+            strict,
+        }
     }
 
     fn get_text(&self, url: &url::Url) -> NovaResult<(String, bool, String)> {

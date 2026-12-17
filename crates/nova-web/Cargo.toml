@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 nova-types = { path = "../nova-types" }
 serde.workspace = true
+sha2.workspace = true
+hex.workspace = true
 ureq = { version = "2", default-features = false, features = ["tls"] }
 scraper = "0.20"
 url = "2"

@@ -11,7 +11,7 @@ on:
         default: b13326
   push:
     branches: ["dev/**"]
-    paths: ["engine-build/**", "crates/**", "src-tauri/**", "ui/**", ".github/workflows/engine-build.yml"]
+    paths: ["tools/**", "tests/e2e/**", "engine-build/**", "crates/**", "src-tauri/**", "ui/**", ".github/workflows/engine-build.yml"]
 
 permissions:
   contents: read
@@ -103,13 +103,16 @@ jobs:
         shell: pwsh
         run: |
           python -c "import pefile,glob;[print(f, sorted({e.dll.decode() for e in pefile.PE(f).DIRECTORY_ENTRY_IMPORT})) for f in glob.glob('dist/engine-x1/*.exe')]" 2>&1 | Tee-Object imports.txt
-      - name: Fetch real instruct model (Qwen2.5-0.5B-Instruct, Apache-2.0)
+      - name: Fetch the catalog's recommended model (test input only, never packaged)
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          curl.exe -fL --retry 3 -o model.gguf "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          $m = (Get-Content crates/nova-core/models-catalog.json -Raw | ConvertFrom-Json) | Where-Object recommended | Select-Object -First 1
+          curl.exe -fL --retry 3 -o model.gguf $m.url
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          "model sha256=$((Get-FileHash model.gguf -Algorithm SHA256).Hash.ToLower()) bytes=$((Get-Item model.gguf).Length)"
+          $h = (Get-FileHash model.gguf -Algorithm SHA256).Hash.ToLower()
+          "model $($m.id) sha256=$h bytes=$((Get-Item model.gguf).Length)"
+          if ($h -ne $m.sha256) { Write-Error "catalog hash mismatch"; exit 1 }
       - uses: dtolnay/rust-toolchain@stable
         if: ${{ !cancelled() }}
       - name: Real inference through NOVA's engine supervisor (runner CPU, NOT an X1 proof)
@@ -173,8 +176,8 @@ jobs:
             sde-*.txt
 
   test-installer:
-    # TEST BUILD ONLY (unsigned, never published as a release): installer with the SDE-verified engine and a
-    # real model, for acceptance on the real reference PC. The instruction scan above remains a failing gate.
+    # TEST BUILD ONLY (unsigned, never published as a release): installer with the SDE-verified engine and NO
+    # model weights, for acceptance on the real reference PC. The instruction scan above remains a failing gate.
     needs: engine-x1
     if: ${{ !cancelled() }}
     runs-on: windows-latest
@@ -189,21 +192,13 @@ jobs:
         with: { node-version: "20" }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Fetch pinned model and write manifest
+      - name: Write engine manifest (no model is fetched or packaged)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force src-tauri/models | Out-Null
-          $m = "src-tauri/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-          curl.exe -fL --retry 3 -o $m "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          $h = (Get-FileHash $m -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db") { Write-Error "model hash mismatch: $h"; exit 1 }
-          curl.exe -fL --retry 3 -o src-tauri/models/LICENSE-model.txt "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/LICENSE"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
           '{"tag":"b13326","tier":"x1"}' | Out-File src-tauri/engine/engine-manifest-x1.json -Encoding ascii
       - name: Build installer
         working-directory: src-tauri
-        run: npx --yes @tauri-apps/cli@2 build --config tauri.bundle-ai.conf.json
+        run: npx --yes @tauri-apps/cli@2 build --config tauri.bundle-engine.conf.json
       - name: Install, launch, confirm bundled engine and model registered
         shell: pwsh
         run: |
@@ -218,10 +213,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item $setup.FullName out/NOVA-TEST-BUILD-x64-setup.exe
+          python tools/verify_no_weights.py $inst out/manifest.json out/NOVA-TEST-BUILD-x64-setup.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           (Get-FileHash out/NOVA-TEST-BUILD-x64-setup.exe -Algorithm SHA256).Hash | Tee-Object out/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: NOVA-test-installer
+          name: NOVA-test-installer-no-model
           retention-days: 14
           compression-level: 0
           path: out/*

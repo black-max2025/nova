@@ -52,6 +52,13 @@ pub struct ModelView {
     pub row: ModelRow,
     pub fit: Option<Fit>,
     pub need_bytes: Option<u64>,
+    /// Template mentions thinking / tools. Declared by the file, not tested.
+    pub thinking: bool,
+    pub tools: bool,
+    /// An imported engine exists that this CPU can run. Says nothing about the model architecture.
+    pub engine_ready: bool,
+    /// Tokens per second of the last reply on THIS PC; None = never measured.
+    pub measured_tps: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -334,36 +341,18 @@ impl Core {
             .ok_or_else(|| io_err("db.inconsistent"))
     }
 
-    /// Register the engine (`<res>/engine/`) and models (`<res>/models/*.gguf`) shipped with the
-    /// installer. Idempotent: an engine already registered with the same hash is not copied again.
-    /// Returns how many items were newly registered. The normal import checks all apply.
+    /// Register the engine (`<res>/engine/`) shipped with the installer. Idempotent. Model weights are
+    /// never shipped or auto-registered: the user imports or downloads them separately.
     pub fn register_bundled(&self, res: &Path) -> NovaResult<usize> {
-        let mut added = 0;
         let engine_dir = res.join("engine");
         if engine_dir.join(ENGINE_EXE).is_file() {
             let sha = sha256_path(&engine_dir.join(ENGINE_EXE))?;
             if !self.engine_list()?.iter().any(|e| e.sha256 == sha) {
                 self.engine_import(&engine_dir, "bundled", "x1")?;
-                added += 1;
+                return Ok(1);
             }
         }
-        if let Ok(rd) = std::fs::read_dir(res.join("models")) {
-            let known = self.db.lock().unwrap().model_list()?;
-            for p in rd.flatten().map(|e| e.path()) {
-                if p.extension()
-                    .is_none_or(|x| !x.eq_ignore_ascii_case("gguf"))
-                {
-                    continue;
-                }
-                let canon =
-                    std::fs::canonicalize(&p).map_err(|_| io_err("io.canonicalize_failed"))?;
-                if !known.iter().any(|m| Path::new(&m.path) == canon) {
-                    self.model_import(&p)?;
-                    added += 1;
-                }
-            }
-        }
-        Ok(added)
+        Ok(0)
     }
 
     pub fn engine_list(&self) -> NovaResult<Vec<EngineRow>> {
@@ -377,7 +366,8 @@ impl Core {
         let chosen = nova_hw::select_engine_tier(self.cpu_tier(), &tiers)?;
         let row = all
             .into_iter()
-            .find(|e| e.tier == tier_str(chosen))
+            .filter(|e| e.tier == tier_str(chosen))
+            .max_by_key(|e| e.id)
             .ok_or_else(|| {
                 NovaError::new(
                     ErrorCode::E_ENGINE_INCOMPATIBLE,
@@ -439,17 +429,42 @@ impl Core {
     pub fn model_list(&self) -> NovaResult<Vec<ModelView>> {
         let rows = self.db.lock().unwrap().model_list()?;
         let budget = nova_hw::memory_budget(self.hw.ram_total, self.hw.ram_available);
+        let cpu = self.cpu_tier();
+        let engine_ready = self
+            .engine_list()?
+            .iter()
+            .any(|e| parse_tier(&e.tier).is_some_and(|t| t <= cpu));
+        let measured: Vec<Option<f64>> = {
+            let db = self.db.lock().unwrap();
+            rows.iter()
+                .map(|r| {
+                    db.setting_get(&format!("measured_tps.{}", r.id))
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.as_f64())
+                })
+                .collect()
+        };
         Ok(rows
             .into_iter()
-            .map(|row| {
+            .zip(measured)
+            .map(|(row, measured_tps)| {
                 let info: Option<nova_models::ModelInfo> =
                     serde_json::from_str(&row.meta_json).ok();
+                let template = info
+                    .as_ref()
+                    .and_then(|i| i.chat_template.clone())
+                    .unwrap_or_default();
                 let need = info
                     .and_then(|i| i.dims())
                     .map(|d| nova_hw::estimate_need(&d, 2048));
                 ModelView {
                     fit: need.map(|n| nova_models::fit(n, budget)),
                     need_bytes: need,
+                    thinking: template.contains("enable_thinking") || template.contains("<think>"),
+                    tools: template.contains("tools"),
+                    engine_ready,
+                    measured_tps,
                     row,
                 }
             })
@@ -705,6 +720,13 @@ impl Core {
         match result {
             Ok(st) => {
                 let partial = cancelled;
+                if let Some(tps) = st.tokens_per_second.filter(|t| t.is_finite() && !partial) {
+                    let _ = self
+                        .db
+                        .lock()
+                        .unwrap()
+                        .setting_set(&format!("measured_tps.{model_id}"), &json!(tps));
+                }
                 self.db.lock().unwrap().msg_update(
                     aid,
                     &content,

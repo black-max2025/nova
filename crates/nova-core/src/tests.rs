@@ -432,7 +432,7 @@ fn trim_history_keeps_newest_and_always_the_last_message() {
 }
 
 #[test]
-fn bundled_engine_and_model_register_once() {
+fn bundled_engine_registers_once_and_models_never_do() {
     let d = tempfile::tempdir().unwrap();
     let res = d.path().join("res");
     std::fs::create_dir_all(res.join("models")).unwrap();
@@ -444,21 +444,22 @@ fn bundled_engine_and_model_register_once() {
         r#"{"tag":"b1","tier":"x0"}"#,
     )
     .unwrap();
-    let bytes = gguf(
-        &[
-            ("general.architecture", V::Str("llama")),
-            ("llama.context_length", V::U32(4096)),
-            ("llama.block_count", V::U32(4)),
-            ("llama.embedding_length", V::U32(256)),
-            ("llama.attention.head_count", V::U32(8)),
-        ],
-        &[("w", &[256, 16])],
-    );
-    std::fs::write(res.join("models/m.gguf"), bytes).unwrap();
+    std::fs::write(res.join("models/stray.gguf"), b"GGUF").unwrap();
     let c = Core::open(&d.path().join("data")).unwrap();
-    assert!(c.register_bundled(&d.path().join("nothing")).unwrap() == 0);
-    assert_eq!(c.register_bundled(&res).unwrap(), 2);
+    assert_eq!(c.register_bundled(&res).unwrap(), 1);
     assert_eq!(c.register_bundled(&res).unwrap(), 0);
     assert_eq!(c.engine_list().unwrap().len(), 1);
-    assert_eq!(c.model_list().unwrap().len(), 1);
+    assert!(c.model_list().unwrap().is_empty());
+}
+
+#[test]
+fn model_download_needs_native_approval() {
+    let d = tempfile::tempdir().unwrap();
+    let c = Core::open(&d.path().join("data")).unwrap();
+    let id = c.model_catalog()[0].id.clone();
+    let ap = c.model_download_request(&id).unwrap();
+    assert!(ap.risk_high);
+    assert!(c.approval_resolve(&ap.id, &ap.nonce, true, false).is_err());
+    assert!(c.model_download_run(&ap.id, &id, |_, _| {}).is_err());
+    assert!(c.model_download_request("not-in-catalog").is_err());
 }

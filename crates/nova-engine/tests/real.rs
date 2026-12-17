@@ -37,7 +37,7 @@ fn real_model_loads_and_answers() {
                     }],
                     temperature: Some(0.0),
                     max_tokens: Some(48),
-                    enable_thinking: None,
+                    enable_thinking: Some(false),
                 },
                 &cancel,
                 |e| {

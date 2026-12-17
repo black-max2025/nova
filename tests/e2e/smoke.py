@@ -114,6 +114,7 @@ check("hardware_detected", len(c.ev("document.getElementById('hwCpu').textConten
 check("monitor_running", c.wait("document.getElementById('mRamT').textContent.includes('/')", 15), "")
 dbs = [os.path.join(r, f) for r, _, fs in os.walk(DATA) for f in fs if f.endswith(".db")]
 check("database_initialized", len(dbs) >= 1, dbs[:2])
+check("first_run_model_setup_screen", c.wait("!document.getElementById('v-setup').hidden && document.querySelectorAll('#v-setup .catalog button.primary').length > 0", 15), "")
 start_lang = c.ev("document.documentElement.lang")
 click(c, "#btnLang"); time.sleep(1)
 flipped = c.ev("document.documentElement.lang")

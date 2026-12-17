@@ -291,6 +291,7 @@ fn main() {
             app_info, monitor, setting_get, setting_set, engine_import, engine_list, engine_import_mock, model_import,
             model_list, model_unregister, model_load, model_unload, engine_status, conv_create, conv_list, conv_rename,
             conv_delete, msg_list, chat_send, chat_stop,
+            cmds::model_catalog, cmds::model_download, cmds::model_download_cancel,
             cmds::fs_root_add, cmds::fs_roots, cmds::fs_scan, cmds::fs_duplicates, cmds::fs_space_report, cmds::fs_zip,
             cmds::fs_zip_verify, cmds::fs_organize_plan, cmds::fs_organize_apply, cmds::fs_recycle_plan, cmds::fs_recycle,
             cmds::sys_overview, cmds::sys_top, cmds::app_register, cmds::app_list, cmds::app_remove, cmds::app_launch,

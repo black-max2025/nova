@@ -834,9 +834,11 @@ dependencies = [
 name = "nova-web"
 version = "0.1.0"
 dependencies = [
+ "hex",
  "nova-types",
  "scraper",
  "serde",
+ "sha2",
  "ureq",
  "url",
 ]

@@ -68,12 +68,22 @@
       </div>
     </section>
 
+    <section id="v-setup" class="view" hidden>
+      <h1 data-i18n="setup.title"></h1>
+      <p data-i18n="setup.intro"></p>
+      <div class="card"><h3 data-i18n="setup.import"></h3><p class="muted" data-i18n="setup.importNote"></p>
+        <button id="setupImport" class="primary" data-i18n="models.import"></button></div>
+      <div class="card"><h3 data-i18n="setup.download"></h3><p class="muted" data-i18n="setup.downloadNote"></p><div class="catalog"></div></div>
+      <button id="setupSkip" class="ghost" data-i18n="setup.skip"></button>
+    </section>
+
     <section id="v-models" class="view" hidden>
       <h1 data-i18n="models.title"></h1>
       <div class="row"><button id="impModel" class="primary" data-i18n="models.import"></button>
         <select id="profile"><option value="auto" data-i18n="profile.auto"></option><option value="speed" data-i18n="profile.speed"></option><option value="quality" data-i18n="profile.quality"></option></select></div>
       <p class="muted" data-i18n="models.note"></p>
       <div id="modelList"></div>
+      <div class="card"><h3 data-i18n="setup.download"></h3><p class="muted" data-i18n="setup.downloadNote"></p><div class="catalog"></div></div>
     </section>
 
     <section id="v-engines" class="view" hidden>

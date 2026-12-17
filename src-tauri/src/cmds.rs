@@ -292,3 +292,34 @@ impl OpenerExt for AppHandle {
         }
     }
 }
+
+// ---------------- model download ----------------
+
+#[tauri::command]
+pub fn model_catalog(state: State<App>) -> Vec<nova_core::CatalogModel> {
+    state.core.model_catalog()
+}
+
+/// Shows the native approval dialog, then downloads, verifies and registers the model.
+#[tauri::command]
+pub async fn model_download(app: AppHandle, state: State<'_, App>, id: String, on_progress: tauri::ipc::Channel<(u64, u64)>) -> R<nova_db::ModelRow> {
+    let c = state.core.clone();
+    let v = c.model_download_request(&id)?;
+    let (c2, v2) = (c.clone(), v.clone());
+    blocking(move || native_decide(&app, &c2, &v2)).await?;
+    blocking(move || {
+        let mut last = 0u64;
+        c.model_download_run(&v.id, &id, |done, total| {
+            if done - last >= 4 << 20 || done == total {
+                last = done;
+                let _ = on_progress.send((done, total));
+            }
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn model_download_cancel(state: State<App>) {
+    state.core.model_download_cancel()
+}

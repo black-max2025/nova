@@ -23,7 +23,8 @@ try:
                 sys.exit("server not ready within 20 minutes under SDE")
             time.sleep(5)
     body = {"messages": [{"role": "user", "content": "What is the capital of France? Answer in one word."}],
-            "temperature": 0, "max_tokens": 16}
+            "temperature": 0, "max_tokens": 16,
+            "chat_template_kwargs": {"enable_thinking": False}}
     req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json", "Authorization": "Bearer " + KEY})
     reply = json.load(urllib.request.urlopen(req, timeout=900))["choices"][0]["message"]["content"]

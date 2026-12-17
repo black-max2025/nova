@@ -62,6 +62,8 @@ jobs:
           $smoke = $LASTEXITCODE
           Copy-Item smoke-results.json dist/smoke-results.json -ErrorAction SilentlyContinue
           Get-Process | Where-Object { $_.Name -match "nova-desktop|NOVA|mock-llama|llama-server" } | Stop-Process -Force -ErrorAction SilentlyContinue
+          python tools/verify_no_weights.py $inst dist/installed-files-manifest.json $setup.FullName
+          if ($LASTEXITCODE -ne 0) { Write-Error "installer contains model weights or mock"; exit 1 }
           $before = @(Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
           $un = Get-ChildItem $inst -Filter "uninstall*.exe" | Select-Object -First 1
           Start-Process $un.FullName -ArgumentList "/S" -Wait
@@ -82,7 +84,7 @@ jobs:
           $files = Get-ChildItem -File | Where-Object Name -ne "SHA256SUMS.txt" | ForEach-Object { @{ name=$_.Name; bytes=$_.Length; sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() } }
           @{ product="NOVA LOCAL AI"; version=$env:VERSION; channel="alpha"; commit=$env:GITHUB_SHA; run_id=$env:GITHUB_RUN_ID;
              built_utc=(Get-Date).ToUniversalTime().ToString("s")+"Z"; runner="windows-latest"; rustc=(rustc --version);
-             signed=$false; mock_backend_bundled=$false; real_engine_verified_x1=$false; real_inference_verified=$false; files=$files } | ConvertTo-Json -Depth 4 | Out-File build-manifest.json -Encoding utf8
+             signed=$false; model_weights_embedded=$false; mock_backend_bundled=$false; real_engine_verified_x1=$false; real_inference_verified=$false; files=$files } | ConvertTo-Json -Depth 4 | Out-File build-manifest.json -Encoding utf8
           Copy-Item ../docs/RELEASE_NOTES_TEMPLATE.md RELEASE_NOTES.md
           (Get-Content RELEASE_NOTES.md) -replace "@VERSION@", $env:VERSION | Out-File RELEASE_NOTES.md -Encoding utf8
           Get-Content SHA256SUMS.txt

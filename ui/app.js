@@ -41,6 +41,7 @@ function show(view) {
   document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   if (view === "chat") loadConvs();
   if (view === "models") loadModels();
+  if (view === "models" || view === "setup") loadCatalog();
   if (view === "engines") loadEngines();
 }
 document.querySelectorAll(".nav").forEach((b) => (b.onclick = () => show(b.dataset.view)));
@@ -122,9 +123,48 @@ async function loadModels() {
     };
     const b2 = el("button", "ghost", t("models.remove"));
     b2.onclick = async () => { await call("model_unregister", { id: m.id }); loadModels(); };
+    l.append(el("div", "muted", [
+      m.need_bytes ? t("models.need", { v: fmtBytes(m.need_bytes) }) : t("models.needUnknown"),
+      m.engine_ready ? t("models.engineOk") : t("models.engineMissing"),
+      m.thinking ? t("models.thinking") : null, m.tools ? t("models.tools") : null,
+      m.measured_tps ? t("models.measured", { v: m.measured_tps.toFixed(1) }) : t("models.unmeasured"),
+    ].filter(Boolean).join(" · ")));
     acts.append(b1, b2); c.append(l, acts); box.append(c);
   }
 }
+// ---------- model download and first-run setup ----------
+async function loadCatalog() {
+  const items = await call("model_catalog");
+  document.querySelectorAll(".catalog").forEach((box) => {
+    if (S.downloading) return;
+    box.replaceChildren();
+    for (const m of items) {
+      const row = el("div", "item"); const l = el("div");
+      l.append(el("b", null, m.name + (m.recommended ? " · " + t("setup.recommended") : "")),
+        el("div", "muted", (m.size / 1e9).toFixed(2) + " GB · " + m.page), el("div", "muted", t("models.unmeasured")));
+      const bar = el("div", "muted");
+      const get = el("button", "primary", t("setup.get"));
+      const stop = el("button", "danger", t("chat.stop")); stop.hidden = true;
+      stop.onclick = () => call("model_download_cancel");
+      get.onclick = async () => {
+        S.downloading = true; get.hidden = true; stop.hidden = false;
+        const ch = new Channel();
+        ch.onmessage = ([done, total]) => { bar.textContent = Math.floor((done / total) * 100) + "% · " + fmtBytes(done) + " / " + fmtBytes(total); };
+        let ok = false;
+        try { await call("model_download", { id: m.id, onProgress: ch }); ok = true; } catch (_) {}
+        S.downloading = false; get.hidden = false; stop.hidden = true;
+        if (ok) { toast(t("ok.imported")); show("models"); }
+      };
+      l.append(bar); row.append(l, get, stop); box.append(row);
+    }
+  });
+}
+async function firstRun() {
+  const list = await call("model_list");
+  if (!list.length) show("setup");
+}
+$("setupSkip").onclick = () => show("dash");
+$("setupImport").onclick = async () => { if (await call("model_import")) { toast(t("ok.imported")); show("models"); } };
 $("impModel").onclick = async () => { const r = await call("model_import"); if (r) { toast(t("ok.imported")); loadModels(); } };
 
 // ---------- chat ----------
@@ -184,5 +224,5 @@ $("btnTheme").onclick = async () => { S.theme = S.theme === "dark" ? "light" : "
   const sl = await invoke("setting_get", { key: "lang" });
   S.lang = sl || ((navigator.language || "en").startsWith("ar") ? "ar" : "en");
   S.theme = (await invoke("setting_get", { key: "theme" })) || "dark";
-  applyLang(); pollMonitor(); setInterval(pollMonitor, 2000); setInterval(refreshStatus, 4000);
+  applyLang(); firstRun(); pollMonitor(); setInterval(pollMonitor, 2000); setInterval(refreshStatus, 4000);
 })();
