@@ -50,14 +50,19 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
     }
 }
 
-struct PublicOnly {
-    allow_loopback: bool,
+type Lookup = std::sync::Arc<dyn Fn(&str) -> std::io::Result<Vec<SocketAddr>> + Send + Sync>;
+
+/// Resolver that is the ONLY source of addresses ureq connects to: every address returned here is filtered by the
+/// policy, so the connected peer is always an approved address (and redirects/rebinding are re-checked per hop).
+struct PolicyResolver {
+    lookup: Lookup,
+    allow: fn(IpAddr) -> bool,
 }
-impl ureq::Resolver for PublicOnly {
+impl ureq::Resolver for PolicyResolver {
     fn resolve(&self, netloc: &str) -> std::io::Result<Vec<SocketAddr>> {
-        let addrs: Vec<SocketAddr> = netloc
-            .to_socket_addrs()?
-            .filter(|a| is_public_ip(a.ip()) || (self.allow_loopback && a.ip().is_loopback()))
+        let addrs: Vec<SocketAddr> = (self.lookup)(netloc)?
+            .into_iter()
+            .filter(|a| (self.allow)(a.ip()))
             .collect();
         if addrs.is_empty() {
             return Err(std::io::Error::new(
@@ -122,25 +127,28 @@ pub struct Web {
 }
 
 impl Web {
+    /// Production configuration: public addresses only, restricted ports.
     pub fn new() -> Self {
-        Self::build(false)
+        Self::build(
+            std::sync::Arc::new(|h: &str| h.to_socket_addrs().map(|i| i.collect())),
+            is_public_ip,
+            true,
+        )
     }
+    /// Test-only configuration (compiled only for tests): custom lookup and address policy, no port/IP-literal checks.
     #[cfg(test)]
-    fn for_tests() -> Self {
-        Self::build(true)
+    fn for_tests(lookup: Lookup, allow: fn(IpAddr) -> bool) -> Self {
+        Self::build(lookup, allow, false)
     }
-    fn build(allow_loopback: bool) -> Self {
+    fn build(lookup: Lookup, allow: fn(IpAddr) -> bool, strict: bool) -> Self {
         let agent = ureq::AgentBuilder::new()
-            .resolver(PublicOnly { allow_loopback })
+            .resolver(PolicyResolver { lookup, allow })
             .redirects(4)
             .timeout_connect(Duration::from_secs(8))
             .timeout(Duration::from_secs(20))
             .user_agent(UA)
             .build();
-        Self {
-            agent,
-            strict: !allow_loopback,
-        }
+        Self { agent, strict }
     }
 
     fn get_text(&self, url: &url::Url) -> NovaResult<(String, bool, String)> {
@@ -169,6 +177,13 @@ impl Web {
             || ct.starts_with("application/xhtml"))
         {
             return Err(err(ErrorCode::E_VALIDATION, "web.unsupported_content_type"));
+        }
+        if resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .is_some_and(|n| n > MAX_BODY * 4)
+        {
+            return Err(err(ErrorCode::E_VALIDATION, "web.too_large"));
         }
         let final_url = resp.get_url().to_string();
         let mut buf = Vec::new();
