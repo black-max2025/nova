@@ -21,6 +21,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub mod features;
+
 pub const ENGINE_EXE: &str = if cfg!(windows) {
     "llama-server.exe"
 } else {
@@ -99,6 +101,7 @@ pub struct Core {
     cancel: Arc<AtomicBool>,
     session: String,
     crashed: Mutex<Option<String>>,
+    pub(crate) feat: features::FeatureState,
 }
 
 fn io_err(key: &str) -> NovaError {
@@ -182,6 +185,7 @@ impl Core {
                     .unwrap_or(0)
             ),
             crashed: Mutex::new(None),
+            feat: features::FeatureState::new(data_dir)?,
         })
     }
 
@@ -195,7 +199,7 @@ impl Core {
         nova_hw::classify_tier(&self.hw.features)
     }
 
-    fn audit(&self, tool: &str, phase: &str, args: serde_json::Value, result: &str) {
+    pub(crate) fn audit(&self, tool: &str, phase: &str, args: serde_json::Value, result: &str) {
         let e = AuditEntry {
             ts: format!(
                 "{}",
@@ -551,6 +555,19 @@ impl Core {
         conv_id: i64,
         text: &str,
         mode: ThinkMode,
+        emit: impl FnMut(UiChatEvent),
+    ) -> NovaResult<i64> {
+        self.chat_send_with(conv_id, text, mode, None, emit)
+    }
+
+    /// Like `chat_send`, plus optional UNTRUSTED web content (already wrapped by nova-web; appended to the
+    /// request only, never persisted as the user's words) and automatic injection of relevant saved memory notes.
+    pub fn chat_send_with(
+        &self,
+        conv_id: i64,
+        text: &str,
+        mode: ThinkMode,
+        web_block: Option<String>,
         mut emit: impl FnMut(UiChatEvent),
     ) -> NovaResult<i64> {
         if text.trim().is_empty() || text.len() > 200_000 {
@@ -590,7 +607,21 @@ impl Core {
         self.cancel.store(false, Ordering::Relaxed);
         emit(UiChatEvent::Started { message_id: aid });
         let max_out = (ctx / 4).max(256);
-        let messages = trim_history(history, (ctx as usize).saturating_sub(max_out as usize));
+        let mut messages = trim_history(history, (ctx as usize).saturating_sub(max_out as usize));
+        if let Some(w) = web_block.filter(|w| !w.is_empty()) {
+            if let Some(last) = messages.iter_mut().rev().find(|m| m.role == "user") {
+                last.content = format!("{}\n\n{}", last.content, w);
+            }
+        }
+        if let Some(note) = self.memory_context(text) {
+            messages.insert(
+                0,
+                ChatMessage {
+                    role: "system".into(),
+                    content: note,
+                },
+            );
+        }
         let req = ChatRequest {
             messages,
             temperature: None,
@@ -686,5 +717,7 @@ impl Drop for Core {
     }
 }
 
+#[cfg(test)]
+mod features_tests;
 #[cfg(test)]
 mod tests;

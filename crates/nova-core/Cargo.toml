@@ -11,6 +11,11 @@ nova-db = { path = "../nova-db" }
 nova-hw = { path = "../nova-hw" }
 nova-models = { path = "../nova-models" }
 nova-engine = { path = "../nova-engine" }
+nova-policy = { path = "../nova-policy" }
+nova-files = { path = "../nova-files" }
+nova-export = { path = "../nova-export" }
+nova-system = { path = "../nova-system" }
+nova-web = { path = "../nova-web" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
