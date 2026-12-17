@@ -296,7 +296,7 @@ impl OpenerExt for AppHandle {
 // ---------------- model download ----------------
 
 #[tauri::command]
-pub fn model_catalog(state: State<App>) -> Vec<nova_core::CatalogModel> {
+pub fn model_catalog(state: State<App>) -> Vec<nova_core::features::CatalogModel> {
     state.core.model_catalog()
 }
 
