@@ -399,3 +399,36 @@ fn live_search_and_fetch() {
         p.text.len()
     );
 }
+
+#[test]
+fn download_verifies_size_and_hash_before_exposing_the_file() {
+    use sha2::{Digest, Sha256};
+    let body = "model-bytes-0123456789";
+    let port = serve(vec![("/m", ok("application/octet-stream", body))]);
+    let web = Web::for_tests(lookup_map(), only_127_0_0_2);
+    let url = format!("http://a.test:{port}/m");
+    let sha = hex::encode(Sha256::digest(body.as_bytes()));
+    let dir = std::env::temp_dir().join(format!("nova-dl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let size = body.len() as u64;
+
+    let bad = dir.join("bad.gguf");
+    let e = web
+        .download(&url, &bad, size, &"0".repeat(64), &cancel, |_, _| {})
+        .unwrap_err();
+    assert_eq!(e.message_key, "download.hash_mismatch");
+    assert!(!bad.exists() && !dir.join("bad.gguf.part").exists());
+
+    let short = dir.join("short.gguf");
+    assert!(web
+        .download(&url, &short, size + 1, &sha, &cancel, |_, _| {})
+        .is_err());
+    assert!(!short.exists());
+
+    let good = dir.join("good.gguf");
+    web.download(&url, &good, size, &sha, &cancel, |_, _| {})
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&good).unwrap(), body);
+    let _ = std::fs::remove_dir_all(&dir);
+}
