@@ -256,6 +256,15 @@ fn main() {
             let core = Core::open(&dir).map_err(|e| format!("{:?}: {}", e.code, e.message_key))?;
             let core = Arc::new(core);
             app.manage(App { core: core.clone(), sys: Mutex::new(System::new()) });
+            // Engine/model shipped with the installer, if any. Off the UI thread (hashing takes a moment).
+            if let Ok(res) = app.path().resource_dir() {
+                let c = core.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = c.register_bundled(&res) {
+                        eprintln!("bundled registration failed: {:?} {}", e.code, e.message_key);
+                    }
+                });
+            }
             // Reminder scheduler: fires due reminders (overdue ones from while NOVA was closed collapse into one each),
             // shows a native notification and tells the UI so the list refreshes.
             let handle = app.handle().clone();

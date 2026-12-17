@@ -430,3 +430,35 @@ fn trim_history_keeps_newest_and_always_the_last_message() {
     assert!(trim_history(vec![], 10).is_empty());
     let _ = Ordering::Relaxed;
 }
+
+#[test]
+fn bundled_engine_and_model_register_once() {
+    let d = tempfile::tempdir().unwrap();
+    let res = d.path().join("res");
+    std::fs::create_dir_all(res.join("models")).unwrap();
+    std::fs::create_dir_all(res.join("engine")).unwrap();
+    std::fs::copy(mock_exe(), res.join("engine").join(ENGINE_EXE)).unwrap();
+    // x0 so the check does not depend on the test machine's CPU.
+    std::fs::write(
+        res.join("engine/engine-manifest-x0.json"),
+        r#"{"tag":"b1","tier":"x0"}"#,
+    )
+    .unwrap();
+    let bytes = gguf(
+        &[
+            ("general.architecture", V::Str("llama")),
+            ("llama.context_length", V::U32(4096)),
+            ("llama.block_count", V::U32(4)),
+            ("llama.embedding_length", V::U32(256)),
+            ("llama.attention.head_count", V::U32(8)),
+        ],
+        &[("w", &[256, 16])],
+    );
+    std::fs::write(res.join("models/m.gguf"), bytes).unwrap();
+    let c = Core::open(&d.path().join("data")).unwrap();
+    assert!(c.register_bundled(&d.path().join("nothing")).unwrap() == 0);
+    assert_eq!(c.register_bundled(&res).unwrap(), 2);
+    assert_eq!(c.register_bundled(&res).unwrap(), 0);
+    assert_eq!(c.engine_list().unwrap().len(), 1);
+    assert_eq!(c.model_list().unwrap().len(), 1);
+}

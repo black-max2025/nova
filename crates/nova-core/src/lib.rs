@@ -334,6 +334,38 @@ impl Core {
             .ok_or_else(|| io_err("db.inconsistent"))
     }
 
+    /// Register the engine (`<res>/engine/`) and models (`<res>/models/*.gguf`) shipped with the
+    /// installer. Idempotent: an engine already registered with the same hash is not copied again.
+    /// Returns how many items were newly registered. The normal import checks all apply.
+    pub fn register_bundled(&self, res: &Path) -> NovaResult<usize> {
+        let mut added = 0;
+        let engine_dir = res.join("engine");
+        if engine_dir.join(ENGINE_EXE).is_file() {
+            let sha = sha256_path(&engine_dir.join(ENGINE_EXE))?;
+            if !self.engine_list()?.iter().any(|e| e.sha256 == sha) {
+                self.engine_import(&engine_dir, "bundled", "x1")?;
+                added += 1;
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(res.join("models")) {
+            let known = self.db.lock().unwrap().model_list()?;
+            for p in rd.flatten().map(|e| e.path()) {
+                if p.extension()
+                    .is_none_or(|x| !x.eq_ignore_ascii_case("gguf"))
+                {
+                    continue;
+                }
+                let canon =
+                    std::fs::canonicalize(&p).map_err(|_| io_err("io.canonicalize_failed"))?;
+                if !known.iter().any(|m| Path::new(&m.path) == canon) {
+                    self.model_import(&p)?;
+                    added += 1;
+                }
+            }
+        }
+        Ok(added)
+    }
+
     pub fn engine_list(&self) -> NovaResult<Vec<EngineRow>> {
         self.db.lock().unwrap().engine_list()
     }
