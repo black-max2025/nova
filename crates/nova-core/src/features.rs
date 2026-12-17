@@ -685,7 +685,15 @@ impl Core {
             .ok_or_else(|| e(ErrorCode::E_VALIDATION, "export.bad_path"))?;
         let mut g = PathGuard::new().with_default_deny_list();
         g.add_root(parent, RootMode::ReadWrite)?;
-        let p = out.to_string_lossy().to_string();
+        // The guard compares against canonical roots, so expand aliases (e.g. 8.3 names) in the parent first.
+        let real = std::fs::canonicalize(parent)
+            .map_err(|_| e(ErrorCode::E_VALIDATION, "export.bad_path"))?;
+        let real = real.to_string_lossy();
+        let real = Path::new(real.strip_prefix(r"\\?\").unwrap_or(&real)).join(
+            out.file_name()
+                .ok_or_else(|| e(ErrorCode::E_VALIDATION, "export.bad_path"))?,
+        );
+        let p = real.to_string_lossy().to_string();
         let n = match format {
             "csv" => nova_export::export_csv(&g, &p, &t.columns, &t.rows)?,
             "xlsx" => nova_export::export_xlsx(&g, &p, &t.name, &t.columns, &t.rows)?,
@@ -837,7 +845,7 @@ pub fn secret_check(text: &str) -> NovaResult<()> {
     }
     // payment cards: any run of 13-19 digits (spaces/dashes allowed) that passes Luhn
     let mut digits: Vec<u8> = vec![];
-    let mut flush = |d: &mut Vec<u8>| -> bool {
+    let flush = |d: &mut Vec<u8>| -> bool {
         let hit = (13..=19).contains(&d.len()) && luhn(d);
         d.clear();
         hit

@@ -1,6 +1,6 @@
 use super::*;
 use nova_files::{Filter, OrganizeBy};
-use nova_types::{ErrorCode, Risk};
+use nova_types::ErrorCode;
 use serde_json::json;
 
 fn core(dir: &std::path::Path) -> Core {
@@ -12,7 +12,10 @@ fn tree(dir: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(r.join("a.txt"), b"same content here").unwrap();
     std::fs::write(r.join("b.txt"), b"same content here").unwrap();
     std::fs::write(r.join("c.md"), b"different").unwrap();
-    r
+    // The Windows runner temp path contains an 8.3 alias; the UI folder picker yields long paths.
+    let c = std::fs::canonicalize(&r).unwrap();
+    let c = c.to_string_lossy();
+    std::path::PathBuf::from(c.strip_prefix(r"\\?\").unwrap_or(&c))
 }
 
 #[test]
@@ -210,11 +213,11 @@ fn app_launch_requires_native_approval_and_pinned_hash() {
     let pid = c.app_launch(&ap.id, app.id).unwrap();
     assert!(pid > 0);
     // tampered binary: a new approval for the same app must fail at launch (hash pinned)
+    std::fs::remove_file(&exe).unwrap(); // the launched copy may still be running (ETXTBSY)
     std::fs::write(&exe, b"#!/bin/sh\nexit 0\n").unwrap();
     let ap2 = c.app_launch_request(app.id).unwrap();
     c.approval_resolve(&ap2.id, &ap2.nonce, true, true).unwrap();
     assert!(c.app_launch(&ap2.id, app.id).is_err());
-    let _ = Risk::High;
 }
 
 #[test]

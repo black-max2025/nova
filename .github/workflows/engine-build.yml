@@ -11,7 +11,7 @@ on:
         default: b13326
   push:
     branches: ["dev/**"]
-    paths: ["engine-build/**", ".github/workflows/engine-build.yml"]
+    paths: ["engine-build/**", "crates/nova-engine/**", ".github/workflows/engine-build.yml"]
 
 permissions:
   contents: read
@@ -99,32 +99,41 @@ jobs:
           python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 --upstream-guarded "lzcnt:ma_dr_flac__" @files 2>&1 | Tee-Object scan-report.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Dynamic dependencies (should be system DLLs only)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          pip install pefile | Out-Null
           python -c "import pefile,glob;[print(f, sorted({e.dll.decode() for e in pefile.PE(f).DIRECTORY_ENTRY_IMPORT})) for f in glob.glob('dist/engine-x1/*.exe')]" 2>&1 | Tee-Object imports.txt
-      - name: Smoke test on the runner CPU (NOT an X1 proof)
+      - name: Fetch real instruct model (Qwen2.5-0.5B-Instruct, Apache-2.0)
+        if: ${{ !cancelled() }}
         shell: pwsh
-        continue-on-error: true
         run: |
-          Get-CimInstance Win32_Processor | Select-Object Name | Format-List
-          dist/engine-x1/llama-server.exe --version 2>&1 | Tee-Object smoke-version.txt
-          dist/engine-x1/llama-server.exe --help 2>&1 | Out-File engine-help.txt
-          Invoke-WebRequest "https://huggingface.co/ggml-org/models/resolve/main/tinyllamas/stories260K.gguf" -OutFile tiny.gguf
-          dist/engine-x1/llama-cli.exe -m tiny.gguf -p "Once upon a time" -n 16 -no-cnv 2>&1 | Tee-Object smoke-generate.txt
-      - name: Intel SDE Sandy Bridge emulation smoke test (best effort)
+          curl.exe -fL --retry 3 -o model.gguf "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "model sha256=$((Get-FileHash model.gguf -Algorithm SHA256).Hash.ToLower()) bytes=$((Get-Item model.gguf).Length)"
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !cancelled() }}
+      - name: Real inference through NOVA's engine supervisor (runner CPU, NOT an X1 proof)
+        if: ${{ !cancelled() }}
         shell: pwsh
-        continue-on-error: true
         run: |
-          # Result is recorded in the step outcome; the manifest below states honestly whether it ran.
+          $env:NOVA_ENGINE_EXE = "$PWD\dist\engine-x1\llama-server.exe"
+          $env:NOVA_MODEL = "$PWD\model.gguf"
+          cargo test --release --locked -p nova-engine --test real -- --ignored --nocapture 2>&1 | Tee-Object smoke-generate.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Real inference under Intel SDE Sandy Bridge emulation (AVX1 only)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
           $url = "https://downloadmirror.intel.com/859732/sde-external-9.58.0-2025-06-16-win.tar.xz"
-          Invoke-WebRequest $url -OutFile sde.tar.xz
+          curl.exe -fL --retry 3 -o sde.tar.xz $url
+          if ($LASTEXITCODE -ne 0) { Write-Error "SDE download failed"; exit 1 }
           tar -xf sde.tar.xz
           $sde = Get-ChildItem -Recurse -Filter sde.exe | Select-Object -First 1
-          & $sde.FullName -snb -- dist/engine-x1/llama-cli.exe -m tiny.gguf -p "Once upon a time" -n 16 -no-cnv 2>&1 | Tee-Object sde-generate.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python engine-build/sde_inference.py $sde.FullName dist/engine-x1/llama-server.exe model.gguf 2>&1 | Tee-Object sde-generate.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           "SDE_SNB_OK" | Out-File sde-ok.txt
       - name: Package + manifest (unsigned)
+        # Default condition (success()): only when the instruction scan and both inference tests passed.
         shell: pwsh
         run: |
           Compress-Archive -Path dist/engine-x1/* -DestinationPath engine-x1-$env:LLAMA_TAG.zip

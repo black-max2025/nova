@@ -76,7 +76,8 @@ fn duplicates_by_content_not_name_and_hardlink_excluded() {
         "hard link must not count as a duplicate: {:?}",
         d[0].files
     );
-    assert!(d[0].files.contains(&b));
+    // Path equality ignores the `/` vs `\\` difference on Windows.
+    assert!(d[0].files.iter().any(|f| Path::new(f) == Path::new(&b)));
     assert_eq!(d[0].wasted, 200_000);
 }
 
