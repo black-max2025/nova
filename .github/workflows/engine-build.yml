@@ -61,7 +61,7 @@ jobs:
             -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DLLAMA_OPENSSL=OFF -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DLLAMA_OPENSSL=OFF "-DCMAKE_EXE_LINKER_FLAGS=/MAP /NODEFAULTLIB:libucrt.lib ucrt.lib" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
             -DCMAKE_C_COMPILER="$env:CLANGCL" -DCMAKE_CXX_COMPILER="$env:CLANGCL" -DCMAKE_C_FLAGS="/DWIN32 /D_WINDOWS /DWUFFS_CONFIG__AVOID_CPU_ARCH" -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /DWUFFS_CONFIG__AVOID_CPU_ARCH /EHsc /D_USE_STD_VECTOR_ALGORITHMS=0" 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
@@ -81,7 +81,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/engine-x1 | Out-Null
           Get-ChildItem build -Recurse -Include llama-server.exe,llama-cli.exe,llama-bench.exe | Copy-Item -Destination dist/engine-x1
           Get-ChildItem build -Recurse -Filter *.dll | Copy-Item -Destination dist/engine-x1 -ErrorAction SilentlyContinue
-          # Dynamic CRT: bundle ONLY the Microsoft VC runtime DLLs the exes actually import (signature-checked); UCRT is a Windows system component.
+          # Static VC runtime + DYNAMIC UCRT (/MT with ucrt.lib; the Windows UCRT is a system component). If any VC runtime DLL is imported, bundle ONLY those the exes actually import (signature-checked); UCRT is a Windows system component.
           $need = python tools/crt_needed.py dist/engine-x1
           $redist = Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
           "redist dir: $($redist.FullName)"
