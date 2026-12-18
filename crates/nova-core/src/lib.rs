@@ -44,6 +44,7 @@ pub struct LoadedInfo {
     pub engine_tag: String,
     pub engine_tier: String,
     pub load_ms: u64,
+    pub plan: Option<nova_hw::LoadPlan>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +104,8 @@ pub struct Core {
     pub db: Mutex<Db>,
     audit: Mutex<AuditLog>,
     pub hw: HwInfo,
+    /// Tests pin memory; production re-reads it on every load (see `mem`).
+    mem_override: Option<nova_hw::MemSnapshot>,
     loaded: Mutex<Option<Loaded>>,
     /// Set by `chat_stop`/`unload`; reset at the start of each generation.
     cancel: Arc<AtomicBool>,
@@ -127,6 +130,53 @@ fn sha256_path(p: &Path) -> NovaResult<String> {
         h.update(&b[..n]);
     }
     Ok(hex::encode(h.finalize()))
+}
+
+/// Tell the user WHY the engine failed, from what the engine itself printed. Memory is only blamed when
+/// the engine says so; everything else keeps the engine's own output as details.
+pub(crate) fn classify_engine_failure(e: NovaError, report: &str) -> NovaError {
+    if matches!(e.code, ErrorCode::E_CANCELLED) {
+        return e;
+    }
+    let out = e.details.clone().unwrap_or_default();
+    let l = out.to_lowercase();
+    let has = |ks: &[&str]| ks.iter().any(|k| l.contains(k));
+    let (code, key) = if has(&[
+        "unknown model architecture",
+        "unsupported architecture",
+        "unknown architecture",
+    ]) {
+        (
+            ErrorCode::E_ENGINE_INCOMPATIBLE,
+            "engine.unsupported_architecture",
+        )
+    } else if has(&[
+        "invalid magic",
+        "failed to read magic",
+        "not a gguf",
+        "gguf_init_from_file",
+        "tensor data is not within the file",
+        "invalid gguf",
+        "unsupported gguf version",
+    ]) {
+        (ErrorCode::E_VALIDATION, "model.invalid_gguf")
+    } else if has(&[
+        "out of memory",
+        "bad_alloc",
+        "failed to allocate",
+        "unable to allocate",
+        "not enough memory",
+        "insufficient memory",
+        "cannot allocate",
+        "vk::outofhostmemory",
+    ]) {
+        (ErrorCode::E_OOM_RISK, "engine.out_of_memory")
+    } else if e.code == ErrorCode::E_TIMEOUT {
+        (ErrorCode::E_TIMEOUT, "engine.ready_timeout")
+    } else {
+        (ErrorCode::E_ENGINE_UNAVAILABLE, "engine.load_failed")
+    };
+    NovaError::new(code, key).with_details(format!("{report}\n--- engine output ---\n{out}"))
 }
 
 fn tier_str(t: Tier) -> &'static str {
@@ -182,6 +232,7 @@ impl Core {
             db: Mutex::new(db),
             audit: Mutex::new(audit),
             hw,
+            mem_override: None,
             loaded: Mutex::new(None),
             cancel: Arc::new(AtomicBool::new(false)),
             session: format!(
@@ -198,8 +249,28 @@ impl Core {
 
     /// Replace detected hardware (tests and the "simulate hardware" developer diagnostic).
     pub fn with_hw(mut self, hw: HwInfo) -> Self {
+        self.mem_override = Some(nova_hw::MemSnapshot {
+            total: hw.ram_total,
+            available: hw.ram_available,
+        });
         self.hw = hw;
         self
+    }
+
+    fn mem(&self) -> nova_hw::MemSnapshot {
+        self.mem_override.unwrap_or_else(nova_hw::read_memory)
+    }
+
+    /// Append a load report line (JSON) to `<data>/load-report.log`; also returned to the UI.
+    fn log_load(&self, v: serde_json::Value) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.data_dir.join("load-report.log"))
+        {
+            let _ = writeln!(f, "{v}");
+        }
     }
 
     pub fn cpu_tier(&self) -> Tier {
@@ -428,7 +499,7 @@ impl Core {
 
     pub fn model_list(&self) -> NovaResult<Vec<ModelView>> {
         let rows = self.db.lock().unwrap().model_list()?;
-        let budget = nova_hw::memory_budget(self.hw.ram_total, self.hw.ram_available);
+        let mem = self.mem();
         let cpu = self.cpu_tier();
         let engine_ready = self
             .engine_list()?
@@ -455,11 +526,17 @@ impl Core {
                     .as_ref()
                     .and_then(|i| i.chat_template.clone())
                     .unwrap_or_default();
-                let need = info
-                    .and_then(|i| i.dims())
-                    .map(|d| nova_hw::estimate_need(&d, 2048));
+                let plan = info
+                    .as_ref()
+                    .map(|i| nova_hw::plan_load(mem, i.dims().as_ref(), i.file_size, false));
+                let need = plan.as_ref().map(|p| p.required);
                 ModelView {
-                    fit: need.map(|n| nova_models::fit(n, budget)),
+                    fit: plan.as_ref().map(|p| match p.fit {
+                        nova_hw::PlanFit::Comfortable => Fit::Comfortable,
+                        nova_hw::PlanFit::Tight => Fit::Tight,
+                        nova_hw::PlanFit::Risky => Fit::Risky,
+                        nova_hw::PlanFit::Impossible => Fit::TooLarge,
+                    }),
                     need_bytes: need,
                     thinking: template.contains("enable_thinking") || template.contains("<think>"),
                     tools: template.contains("tools"),
@@ -501,22 +578,33 @@ impl Core {
                 "model.changed_on_disk",
             ));
         }
-        let dims = fresh
-            .dims()
-            .ok_or_else(|| NovaError::new(ErrorCode::E_VALIDATION, "model.missing_dims"))?;
-        let budget = nova_hw::memory_budget(self.hw.ram_total, self.hw.ram_available);
-        let ctx = nova_hw::derive_ctx(&dims, budget, profile)?; // E_OOM_RISK when it cannot fit
+        let mem = self.mem();
+        let plan = nova_hw::plan_load(
+            mem,
+            fresh.dims().as_ref(),
+            fresh.file_size,
+            matches!(profile, Profile::MaxQuality),
+        );
+        let report = plan.describe();
+        self.log_load(json!({"event": "plan", "model_id": id, "plan": plan, "text": report}));
+        if plan.fit == nova_hw::PlanFit::Impossible {
+            return Err(
+                NovaError::new(ErrorCode::E_OOM_RISK, "model.weights_exceed_ram")
+                    .with_details(report),
+            );
+        }
         let engine = self.pick_engine()?;
         let threads = nova_hw::default_threads(&self.hw);
         let cfg = EngineConfig {
             exe: PathBuf::from(&engine.path),
             model: PathBuf::from(&row.path),
-            ctx,
+            ctx: plan.ctx,
             threads,
-            batch: 512,
-            ubatch: 128,
+            batch: plan.batch,
+            ubatch: plan.ubatch,
             ready_timeout: Duration::from_secs(300),
         };
+        let ctx = plan.ctx;
         self.audit(
             "model_load",
             "intent",
@@ -528,10 +616,13 @@ impl Core {
         let eng = match started {
             Ok(e) => e,
             Err(e) => {
+                let e = classify_engine_failure(e, &report);
+                self.log_load(json!({"event": "failed", "code": format!("{:?}", e.code),
+                    "key": e.message_key, "engine_output": e.details}));
                 self.audit(
                     "model_load",
                     "outcome",
-                    json!({"model_id": id}),
+                    json!({"model_id": id, "key": e.message_key}),
                     &format!("failed:{:?}", e.code),
                 );
                 return Err(e);
@@ -544,7 +635,9 @@ impl Core {
             engine_tag: engine.tag,
             engine_tier: engine.tier,
             load_ms: t0.elapsed().as_millis() as u64,
+            plan: Some(plan),
         };
+        self.log_load(json!({"event": "loaded", "load_ms": li.load_ms}));
         *self.crashed.lock().unwrap() = None;
         *self.loaded.lock().unwrap() = Some(Loaded {
             engine: eng,

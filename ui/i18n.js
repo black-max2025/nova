@@ -25,7 +25,7 @@ const I18N = {
     "engines.empty": "No engine imported.", "engines.verified": "verified", "engines.unverified": "unverified (user-imported)",
     "engines.compat": "Compatible with this CPU", "engines.incompat": "Needs a newer CPU than this one",
     "err.generic": "Operation failed ({code}).",
-    "err.E_ENGINE_UNAVAILABLE": "No model is loaded.", "err.E_OOM_RISK": "Not enough memory for this model.",
+    "err.E_ENGINE_UNAVAILABLE": "No model is loaded.", "err.E_OOM_RISK": "Not enough memory (details in the load report).", "err.E_TIMEOUT": "The engine did not become ready in time.", "fit.Risky": "Over estimate - load will be attempted",
     "err.E_ENGINE_INCOMPATIBLE": "This engine needs CPU features this PC does not have.", "err.E_VALIDATION": "Invalid input.",
     "err.E_CONFLICT": "That item is in use. Unload the model first.", "err.E_NOT_FOUND": "Not found.",
     "ok.imported": "Imported.", "ok.loaded": "Model loaded."
@@ -55,7 +55,7 @@ const I18N = {
     "engines.empty": "لم يتم استيراد أي محرك.", "engines.verified": "موثّق", "engines.unverified": "غير موثّق (استيراد المستخدم)",
     "engines.compat": "متوافق مع هذا المعالج", "engines.incompat": "يحتاج معالجًا أحدث من هذا",
     "err.generic": "فشلت العملية ({code}).",
-    "err.E_ENGINE_UNAVAILABLE": "لا يوجد نموذج محمّل.", "err.E_OOM_RISK": "الذاكرة غير كافية لهذا النموذج.",
+    "err.E_ENGINE_UNAVAILABLE": "لا يوجد نموذج محمّل.", "err.E_OOM_RISK": "الذاكرة غير كافية (التفاصيل في تقرير التحميل).", "err.E_TIMEOUT": "لم يصبح المحرك جاهزًا في الوقت المناسب.", "fit.Risky": "أعلى من التقدير - ستتم محاولة التحميل",
     "err.E_ENGINE_INCOMPATIBLE": "هذا المحرك يحتاج مزايا معالج غير متوفرة في هذا الجهاز.", "err.E_VALIDATION": "مدخلات غير صالحة.",
     "err.E_CONFLICT": "العنصر قيد الاستخدام. ألغِ تحميل النموذج أولًا.", "err.E_NOT_FOUND": "غير موجود.",
     "ok.imported": "تم الاستيراد.", "ok.loaded": "تم تحميل النموذج."

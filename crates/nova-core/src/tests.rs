@@ -264,29 +264,105 @@ fn tampered_engine_binary_is_refused() {
     assert_eq!(err.message_key, "engine.hash_mismatch");
 }
 
+fn fx_mem(total_gib: f64, avail_gib: f64) -> HwInfo {
+    let mut hw = fixture("i5-2400-8gb");
+    hw.ram_total = (total_gib * 1073741824.0) as u64;
+    hw.ram_available = (avail_gib * 1073741824.0) as u64;
+    hw
+}
+
 #[test]
-fn ram_constrained_device_refuses_oversized_model_before_spawning() {
+fn small_gguf_loads_on_8gb_windows_profile_even_with_little_free_ram() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    set_mock("0", "1", "1");
+    for avail in [2.0, 3.0, 5.5] {
+        let d = tempfile::tempdir().unwrap();
+        let core = Core::open(&d.path().join("data"))
+            .unwrap()
+            .with_hw(fx_mem(8.0, avail));
+        core.engine_import(&engine_dir(d.path()), "b1", "x1")
+            .unwrap();
+        // Model advertises a huge trained context; the SELECTED context (2048) must be what is sized.
+        let m = core
+            .model_import(&model_file(d.path(), "s.gguf", 28, 2048, 16, 262_144))
+            .unwrap();
+        let li = core
+            .model_load(m.id, Profile::Automatic)
+            .expect("must not be falsely rejected");
+        assert!(li.ctx == 2048 || li.ctx == 1024);
+        let p = li.plan.unwrap();
+        assert!(p.mmap && !p.mlock && p.ctx <= 2048);
+        let log = std::fs::read_to_string(d.path().join("data/load-report.log")).unwrap();
+        assert!(log.contains("available budget") && log.contains("MiB") && log.contains("GiB"));
+        assert_ne!(
+            core.model_list().unwrap()[0].fit,
+            Some(Fit::TooLarge),
+            "badge must agree"
+        );
+    }
+}
+
+#[test]
+fn estimate_over_budget_still_attempts_the_real_load() {
     let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
     set_mock("0", "1", "1");
     let d = tempfile::tempdir().unwrap();
+    // 1 GiB free: any estimate is over budget, yet the engine is the one to decide.
     let core = Core::open(&d.path().join("data"))
         .unwrap()
-        .with_hw(fixture("x1-4gb"));
+        .with_hw(fx_mem(4.0, 1.0));
     core.engine_import(&engine_dir(d.path()), "b1", "x1")
         .unwrap();
-    // File is tiny, but the KV cache implied by its dimensions cannot fit a ~1.7 GiB budget.
-    let big = model_file(d.path(), "huge.gguf", 80, 8192, 64, 131_072);
-    let m = core.model_import(&big).unwrap();
+    let m = core.model_import(&small_model(d.path(), "t.gguf")).unwrap();
+    assert_eq!(core.model_list().unwrap()[0].fit, Some(Fit::Comfortable));
+    assert!(core.model_load(m.id, Profile::Automatic).is_ok());
+}
+
+#[test]
+fn weights_larger_than_physical_ram_are_refused_before_spawning() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let core = Core::open(&d.path().join("data"))
+        .unwrap()
+        .with_hw(fx_mem(0.00001, 0.00001));
+    core.engine_import(&engine_dir(d.path()), "b1", "x1")
+        .unwrap();
+    let m = core.model_import(&small_model(d.path(), "t.gguf")).unwrap();
+    let e = core.model_load(m.id, Profile::Automatic).unwrap_err();
     assert_eq!(
-        core.model_load(m.id, Profile::Automatic).unwrap_err().code,
-        ErrorCode::E_OOM_RISK
+        (e.code, e.message_key.as_str()),
+        (ErrorCode::E_OOM_RISK, "model.weights_exceed_ram")
     );
     assert!(core.engine_status().loaded.is_none());
+}
+
+#[test]
+fn engine_failures_are_classified_by_what_the_engine_said() {
+    use crate::classify_engine_failure as c;
+    let mk = |t: &str| {
+        NovaError::new(
+            ErrorCode::E_ENGINE_UNAVAILABLE,
+            "engine.exited_during_start",
+        )
+        .with_details(t)
+    };
+    let k = |t: &str| c(mk(t), "R").message_key;
     assert_eq!(
-        core.model_list().unwrap()[0].fit,
-        Some(Fit::TooLarge),
-        "the list badge must agree with the refusal"
+        k("llama_model_load: error loading model architecture: unknown model architecture: 'foo'"),
+        "engine.unsupported_architecture"
     );
+    assert_eq!(
+        k("gguf_init_from_file_impl: invalid magic characters: 'abcd'"),
+        "model.invalid_gguf"
+    );
+    assert_eq!(k("ggml_backend_cpu_buffer_type_alloc_buffer: failed to allocate buffer of size 4294967296"), "engine.out_of_memory");
+    assert_eq!(
+        k("terminate called after throwing std::bad_alloc"),
+        "engine.out_of_memory"
+    );
+    assert_eq!(k("some other crash"), "engine.load_failed");
+    let e = c(mk("some other crash"), "plan text");
+    assert!(e.details.unwrap().contains("plan text"));
 }
 
 #[test]

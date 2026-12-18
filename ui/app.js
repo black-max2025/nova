@@ -17,6 +17,8 @@ function toast(msg, bad) {
 }
 function errText(e) {
   const code = e && e.code ? e.code : "E_INTERNAL";
+  const kk = e && e.message_key ? "errk." + e.message_key : "";
+  if (kk && (I18N[S.lang][kk] || I18N.en[kk])) return I18N[S.lang][kk] || I18N.en[kk];
   const k = "err." + code;
   return I18N[S.lang][k] || I18N.en[k] || t("err.generic", { code }) + (e && e.message_key ? " [" + e.message_key + "]" : "");
 }
@@ -110,14 +112,18 @@ async function loadModels() {
     const c = el("div", "card item"); const l = el("div");
     const name = m.path.split(/[\\/]/).pop();
     l.append(el("b", null, name), el("div", "muted", [m.arch, m.quant, m.params ? (m.params / 1e9).toFixed(2) + "B" : null, fmtBytes(m.size), m.ctx_train ? "ctx " + m.ctx_train : null].filter(Boolean).join(" · ")));
-    const fitCls = m.fit === "Comfortable" ? "ok" : m.fit === "Tight" ? "warn" : "bad";
+    const fitCls = m.fit === "Comfortable" ? "ok" : (m.fit === "Tight" || m.fit === "Risky") ? "warn" : "bad";
     const acts = el("div", "row");
     if (m.fit) acts.append(el("span", "badge " + fitCls, t("fit." + m.fit)));
     const b1 = el("button", "primary", loaded ? t("models.unload") : t("models.load"));
     b1.onclick = async () => {
       b1.disabled = true;
       try {
-        if (loaded) await call("model_unload"); else { await call("model_load", { id: m.id, profile: $("profile").value }); toast(t("ok.loaded")); }
+        const rep = $("loadReport"); rep.hidden = true;
+        if (loaded) await call("model_unload"); else {
+          try { const li = await invoke("model_load", { id: m.id, profile: $("profile").value }); toast(t("ok.loaded")); if (li.plan) { rep.textContent = t("load.report") + ": " + li.load_ms + " ms\n" + JSON.stringify(li.plan); rep.hidden = false; } }
+          catch (e) { toast(errText(e), true); rep.textContent = t("load.report") + "\n" + (e.details || e.message_key || ""); rep.hidden = false; throw e; }
+        }
       } catch (_) {}
       await refreshStatus(); loadModels();
     };

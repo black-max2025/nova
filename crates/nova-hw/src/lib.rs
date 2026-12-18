@@ -118,6 +118,134 @@ pub fn estimate_need(d: &ModelDims, n_ctx: u32) -> u64 {
     d.weights_bytes + kv_cache_bytes(d, n_ctx) + (0.45 * GIB) as u64
 }
 
+const MIB: u64 = 1 << 20;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct MemSnapshot {
+    pub total: u64,
+    pub available: u64,
+}
+
+/// Fresh physical-memory reading in BYTES (sysinfo: Windows GlobalMemoryStatusEx ullTotalPhys/ullAvailPhys).
+/// Read at load time: a reading taken at app start goes stale as soon as other programs run.
+pub fn read_memory() -> MemSnapshot {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    MemSnapshot {
+        total: sys.total_memory(),
+        available: sys.available_memory(),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum PlanFit {
+    Comfortable,
+    Tight,
+    /// Estimate exceeds the budget. NOT a refusal: the real engine load is still attempted.
+    Risky,
+    /// Weights alone cannot fit physical RAM. The only case refused before the engine runs.
+    Impossible,
+}
+
+/// Every number behind a load decision, in bytes. Logged in MiB/GiB; shown unchanged on failure.
+#[derive(Debug, Clone, Serialize)]
+pub struct LoadPlan {
+    pub total: u64,
+    pub available: u64,
+    pub weights: u64,
+    pub ctx: u32,
+    pub ctx_train: Option<u32>,
+    pub kv: u64,
+    pub kv_assumed: bool,
+    pub overhead: u64,
+    pub reserve: u64,
+    pub required: u64,
+    pub budget: u64,
+    pub fit: PlanFit,
+    pub batch: u32,
+    pub ubatch: u32,
+    pub mmap: bool,
+    pub mlock: bool,
+}
+
+impl LoadPlan {
+    pub fn describe(&self) -> String {
+        let m = |b: u64| format!("{} MiB ({:.2} GiB)", b / MIB, b as f64 / GIB);
+        format!(
+            "total RAM {}; available RAM {}; model weights {}; context {} (trained {}); KV cache {}{}; \
+             runtime overhead {}; reserved {}; required {}; available budget {}; fit {:?}; batch {}/{}; mmap {}; mlock {}",
+            m(self.total), m(self.available), m(self.weights), self.ctx,
+            self.ctx_train.map_or("unknown".into(), |c| c.to_string()),
+            m(self.kv), if self.kv_assumed { " (assumed: model dimensions unavailable)" } else { "" },
+            m(self.overhead), m(self.reserve), m(self.required), m(self.budget),
+            self.fit, self.batch, self.ubatch, self.mmap, self.mlock
+        )
+    }
+}
+
+/// Low-memory CPU plan. `weights` are mmap-backed (reclaimable), so they count once; `available` already
+/// excludes what the OS and other programs use, so only a small fixed reserve is kept back.
+/// Context uses the SELECTED size (2048, falling back to 1024), never the model's maximum.
+pub fn plan_load(
+    mem: MemSnapshot,
+    dims: Option<&ModelDims>,
+    weights: u64,
+    quality: bool,
+) -> LoadPlan {
+    let ctx_train = dims.map(|d| d.ctx_train);
+    let wanted: &[u32] = if quality {
+        &[8192, 4096, 2048, 1024]
+    } else {
+        &[2048, 1024]
+    };
+    let reserve = 512 * MIB;
+    let overhead = 320 * MIB; // compute buffers at batch 256 / ubatch 128
+    let budget = mem.available.saturating_sub(reserve);
+    let mk = |ctx: u32| {
+        let (kv, kv_assumed) = match dims {
+            Some(d) => (kv_cache_bytes(d, ctx), false),
+            None => (ctx as u64 * 128 * 1024, true), // ~28 layers x 8 kv heads x 128 x f16 x2
+        };
+        let required = weights + kv + overhead;
+        let fit = if weights + overhead > mem.total {
+            PlanFit::Impossible
+        } else if required as f64 <= 0.8 * budget as f64 {
+            PlanFit::Comfortable
+        } else if required <= budget {
+            PlanFit::Tight
+        } else {
+            PlanFit::Risky
+        };
+        LoadPlan {
+            total: mem.total,
+            available: mem.available,
+            weights,
+            ctx,
+            ctx_train,
+            kv,
+            kv_assumed,
+            overhead,
+            reserve,
+            required,
+            budget,
+            fit,
+            batch: 256,
+            ubatch: 128,
+            mmap: true,
+            mlock: false,
+        }
+    };
+    let cap = ctx_train.unwrap_or(u32::MAX).max(1024);
+    let cands: Vec<u32> = wanted.iter().map(|c| (*c).min(cap)).collect();
+    for c in &cands {
+        let p = mk(*c);
+        if matches!(p.fit, PlanFit::Comfortable | PlanFit::Tight) {
+            return p;
+        }
+    }
+    mk(*cands.last().unwrap_or(&1024))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Profile {
     Automatic,
@@ -430,5 +558,118 @@ mod tests {
             assert!(hw.features.avx);
         }
         let _ = classify_tier(&hw.features);
+    }
+
+    fn snap(total_gib: f64, avail_gib: f64) -> MemSnapshot {
+        MemSnapshot {
+            total: (total_gib * GIB) as u64,
+            available: (avail_gib * GIB) as u64,
+        }
+    }
+
+    fn dims(weights: u64) -> ModelDims {
+        ModelDims {
+            weights_bytes: weights,
+            n_layer: 28,
+            n_head: 16,
+            n_head_kv: 8,
+            n_embd: 2048,
+            ctx_train: 262_144,
+        }
+    }
+
+    // The reported bug: small models rejected on an 8 GB machine. 1.1 GB weights, only 3 GiB free.
+    #[test]
+    fn small_model_is_not_rejected_on_8gb_with_little_free_ram() {
+        for avail in [2.5, 3.0, 4.0, 5.5] {
+            let p = plan_load(
+                snap(8.0, avail),
+                Some(&dims(1_100_000_000)),
+                1_100_000_000,
+                false,
+            );
+            assert!(
+                !matches!(p.fit, PlanFit::Impossible),
+                "avail {avail}: {}",
+                p.describe()
+            );
+            assert_eq!(
+                p.ctx,
+                2048,
+                "selected context, not the model max (262144): {}",
+                p.describe()
+            );
+            assert!(p.mmap && !p.mlock);
+        }
+        let p = plan_load(
+            snap(8.0, 4.0),
+            Some(&dims(1_100_000_000)),
+            1_100_000_000,
+            false,
+        );
+        assert_eq!(p.fit, PlanFit::Comfortable, "{}", p.describe());
+    }
+
+    #[test]
+    fn old_budget_formula_wrongly_rejected_what_the_plan_accepts() {
+        // 3.0 GiB free: the old formula left ~1.15 GiB and rejected a 1.1 GB model plus KV.
+        let s = snap(8.0, 3.0);
+        let old = derive_ctx(
+            &dims(1_100_000_000),
+            memory_budget(s.total, s.available),
+            Profile::Automatic,
+        );
+        assert!(
+            old.is_err(),
+            "regression guard: this is the false rejection being fixed"
+        );
+        let p = plan_load(s, Some(&dims(1_100_000_000)), 1_100_000_000, false);
+        assert!(matches!(p.fit, PlanFit::Comfortable | PlanFit::Tight));
+    }
+
+    #[test]
+    fn falls_back_to_1024_then_still_attempts() {
+        let p = plan_load(
+            snap(8.0, 2.0),
+            Some(&dims(1_300_000_000)),
+            1_300_000_000,
+            false,
+        );
+        assert!(p.ctx == 2048 || p.ctx == 1024);
+        let tight = plan_load(
+            snap(4.0, 1.6),
+            Some(&dims(1_100_000_000)),
+            1_100_000_000,
+            false,
+        );
+        assert_eq!(tight.ctx, 1024);
+        assert_eq!(tight.fit, PlanFit::Risky); // attempted, not refused
+    }
+
+    #[test]
+    fn only_weights_larger_than_physical_ram_are_impossible() {
+        let p = plan_load(
+            snap(8.0, 6.0),
+            Some(&dims(9_000_000_000)),
+            9_000_000_000,
+            false,
+        );
+        assert_eq!(p.fit, PlanFit::Impossible);
+    }
+
+    #[test]
+    fn missing_dimensions_do_not_block() {
+        let p = plan_load(snap(8.0, 4.0), None, 1_100_000_000, false);
+        assert!(
+            p.kv_assumed && p.fit == PlanFit::Comfortable,
+            "{}",
+            p.describe()
+        );
+    }
+
+    #[test]
+    fn plan_text_states_units() {
+        let t = plan_load(snap(8.0, 4.0), None, 1_000_000_000, false).describe();
+        assert!(t.contains("MiB") && t.contains("GiB") && t.contains("available budget"));
     }
 }

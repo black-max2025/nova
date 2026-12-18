@@ -345,6 +345,8 @@ pub fn sha256_file(path: &Path) -> NovaResult<String> {
 pub enum Fit {
     Comfortable,
     Tight,
+    /// Over the conservative estimate, but loading is still attempted.
+    Risky,
     TooLarge,
 }
 

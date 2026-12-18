@@ -61,3 +61,21 @@ Object.assign(I18N.ar, {
   "models.engineMissing": "لا يوجد محرك متوافق", "models.thinking": "التفكير (حسب الملف)", "models.tools": "الأدوات (حسب الملف)",
   "models.measured": "السرعة المقاسة على هذا الجهاز: {v} رمز/ث", "models.unmeasured": "لم تُقس السرعة على هذا الجهاز",
 });
+Object.assign(I18N.en, {
+  "errk.engine.out_of_memory": "The engine ran out of memory while loading this model.",
+  "errk.model.weights_exceed_ram": "This model file is larger than this PC's total RAM.",
+  "errk.engine.unsupported_architecture": "This engine does not support this model's architecture. Update the engine.",
+  "errk.model.invalid_gguf": "The file is not a valid GGUF model.",
+  "errk.engine.load_failed": "The engine failed to load the model (not a memory problem it reported).",
+  "errk.engine.ready_timeout": "The engine did not become ready in time.",
+  "load.report": "Load report",
+});
+Object.assign(I18N.ar, {
+  "errk.engine.out_of_memory": "نفدت ذاكرة المحرك أثناء تحميل هذا النموذج.",
+  "errk.model.weights_exceed_ram": "حجم ملف هذا النموذج أكبر من إجمالي ذاكرة هذا الجهاز.",
+  "errk.engine.unsupported_architecture": "هذا المحرك لا يدعم بنية هذا النموذج. حدّث المحرك.",
+  "errk.model.invalid_gguf": "الملف ليس نموذج GGUF صالحًا.",
+  "errk.engine.load_failed": "فشل المحرك في تحميل النموذج (ليست مشكلة ذاكرة أبلغ عنها).",
+  "errk.engine.ready_timeout": "لم يصبح المحرك جاهزًا في الوقت المناسب.",
+  "load.report": "تقرير التحميل",
+});
