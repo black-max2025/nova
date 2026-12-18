@@ -4,6 +4,7 @@ Runs only against the E2E test installer (same code as production plus a DevTool
 import json, os, subprocess, sys, time, urllib.request, re
 import websocket
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 EXE, GGUF, DATA, OUT = sys.argv[1:5]
 PORT = 9222
 R = {"checks": {}, "chat": {}, "load_report": None}

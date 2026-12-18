@@ -211,6 +211,100 @@ def summarize(findings_all, attr, allow_re):
     return by, samples, bad, allowed, soft
 
 
+# ---- dispatch proof (cross-reference analysis) ---------------------------------------------------------------
+# CRT variant functions (e.g. memcpy_avx512_ermsb_amd) contain forbidden instructions by design; the safety argument is
+# that they are only reachable through a dispatcher that first reads a CPU-feature global. This pass proves that
+# structurally: every reference (call/jmp/lea) into a flagged function group from OUTSIDE the group must come from a
+# function that loads an ISA global BEFORE the reference. References from data (relocations) or no reference at all
+# leave the group UNPROVEN, i.e. still a violation. It proves the guard exists and dominates by address order only;
+# it does not evaluate the guard condition, so SDE / real hardware remain mandatory.
+REF_MNEM = ("call", "jmp")
+
+
+def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_start):
+    """Collect (target -> [src]) for call/jmp/jcc immediates and rip-relative lea; first guard load address per function."""
+    for insn in md.disasm(code, base):
+        m = insn.mnemonic
+        tgt = None
+        if (m in REF_MNEM or m.startswith("j")) and insn.operands and insn.operands[0].type == X.X86_OP_IMM:
+            tgt = insn.operands[0].imm
+        elif m == "lea" and "rip" in insn.op_str:
+            mm = RIP_RE.search(insn.op_str)
+            if mm:
+                tgt = insn.address + insn.size + int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
+        if tgt is not None:
+            refs.setdefault(tgt, []).append(insn.address)
+        if guard_targets and fn_start not in guard_first and "rip" in insn.op_str:
+            mm = RIP_RE.search(insn.op_str)
+            if mm:
+                d = int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
+                g = guard_targets.get(insn.address + insn.size + d)
+                if g:
+                    guard_first[fn_start] = (insn.address, g)
+
+
+def build_xrefs(path, guard_targets):
+    pe = pefile.PE(path, fast_load=False)
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    md.detail = True
+    ranges, _ = code_ranges(pe)
+    ib = pe.OPTIONAL_HEADER.ImageBase
+    refs, guard_first, starts = {}, {}, []
+    for b, e in sorted(ranges):
+        starts.append((ib + b, ib + e))
+        xref_bytes(pe.get_data(b, e - b), ib + b, md, guard_targets, refs, guard_first, ib + b)
+    reloc_targets = set()
+    if hasattr(pe, "DIRECTORY_ENTRY_BASERELOC") or True:
+        try:
+            pe.parse_data_directories([pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_BASERELOC"]])
+            for blk in getattr(pe, "DIRECTORY_ENTRY_BASERELOC", []):
+                for en in blk.entries:
+                    if en.type == 10 and en.rva:  # IMAGE_REL_BASED_DIR64
+                        try:
+                            reloc_targets.add(struct.unpack("<Q", pe.get_data(en.rva, 8))[0])
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+    return {"refs": refs, "guard_first": guard_first, "ranges": starts, "reloc": reloc_targets}
+
+
+def range_of(ranges, addr):
+    i = bisect.bisect_right([r[0] for r in ranges], addr) - 1
+    if i >= 0 and ranges[i][0] <= addr < ranges[i][1]:
+        return ranges[i]
+    return None
+
+
+def prove_group(group_ranges, xr, attr):
+    """group_ranges: set of (start,end) ranges of flagged functions of one CRT object. Returns (proven, evidence lines)."""
+    ev, ok, external = [], True, 0
+    gset = set(group_ranges)
+    for (gs, ge) in sorted(gset):
+        for tgt, srcs in xr["refs"].items():
+            if not (gs <= tgt < ge):
+                continue
+            for src in srcs:
+                sr = range_of(xr["ranges"], src)
+                if sr is not None and sr in gset:
+                    continue  # internal to the flagged group
+                external += 1
+                gf = xr["guard_first"].get(sr[0]) if sr else None
+                name = attr.lookup(src) if attr else ("?", "?")
+                if gf and gf[0] < src:
+                    ev.append(f"    ref {src:#x} -> {tgt:#x} from {name[0]}::{name[1]} guarded by {gf[1]} @ {gf[0]:#x}")
+                else:
+                    ok = False
+                    ev.append(f"    ref {src:#x} -> {tgt:#x} from {name[0]}::{name[1]} NOT GUARDED")
+        if any(gs <= t < ge for t in xr["reloc"]):
+            ok = False
+            ev.append(f"    data pointer (relocation) to {gs:#x}: reachable via table, NOT PROVEN")
+    if external == 0:
+        ok = False
+        ev.append("    no direct external reference found: NOT PROVEN")
+    return ok, ev
+
+
 def guard_selftest(md, bad):
     ok = True
     mov_isa = "448b25f90f0000"  # mov r12d,[rip+0xff9] at 0x1000 -> target 0x2000
@@ -225,6 +319,30 @@ def guard_selftest(md, bad):
         good = why.startswith("guarded:") == want and why != ""
         print(("[OK]   " if good else "[FAIL] ") + name + " -> " + why)
         ok &= good
+    return ok
+
+
+def dispatch_selftest(md):
+    gt = {0x2000: "__isa_available"}
+    disp_guarded = bytes.fromhex("833df90f000005" + "e9f4000000" + "c3")  # cmp [isa],5 ; jmp 0x1100 ; ret   @0x1000
+    variant = bytes.fromhex("62f27d487ac0" + "c3")                         # vpbroadcastb zmm0,eax ; ret   @0x1100
+    disp_plain = bytes.fromhex("e9fbfeffff" + "c3")                         # jmp 0x1100 (no guard)        @0x1200
+    def run(parts, grp):
+        refs, gf = {}, {}
+        rg = []
+        for base, code in parts:
+            rg.append((base, base + len(code)))
+            xref_bytes(code, base, md, gt, refs, gf, base)
+        return prove_group({grp}, {"refs": refs, "guard_first": gf, "ranges": rg, "reloc": set()}, None)[0]
+    cases = [
+        ("variant reached only through guarded dispatcher", run([(0x1000, disp_guarded), (0x1100, variant)], (0x1100, 0x1107)), True),
+        ("variant also reached from an unguarded caller", run([(0x1000, disp_guarded), (0x1100, variant), (0x1200, disp_plain)], (0x1100, 0x1107)), False),
+        ("variant with no direct reference", run([(0x1100, variant)], (0x1100, 0x1107)), False),
+    ]
+    ok = True
+    for name, got, want in cases:
+        print(("[OK]   " if got == want else "[FAIL] ") + "dispatch proof: " + name + f" -> proven={got}")
+        ok &= got == want
     return ok
 
 
@@ -267,6 +385,7 @@ def selftest():
         ok &= got == expect
         print(f"[{status}] {name}: flagged={got} expected={expect}")
     ok &= guard_selftest(md, bad)
+    ok &= dispatch_selftest(md)
     return ok
 
 
@@ -313,6 +432,8 @@ def main():
     ap.add_argument("--context", type=int, default=0, help="print N preceding instructions for first finding of each distinct non-CRT symbol (max 8 symbols)")
     ap.add_argument("--upstream-guarded", action="append", default=[], metavar="MNEMONIC:SYMREGEX",
                     help="findings of MNEMONIC in symbols matching SYMREGEX are guarded by upstream cpuid checks (reported, not failed)")
+    ap.add_argument("--dispatch-proof-libs", default="libvcruntime,libcpmt,libucrt",
+                    help="Microsoft CRT libs whose flagged functions may be cleared ONLY by a structural dispatch proof (engine-owned objects never)")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     if a.selftest:
@@ -345,7 +466,27 @@ def main():
             tag = "SOFT" if only_soft else ("GUARDED-ISA" if only_guard else "ALLOWED-CRT" if attr and allow_re.search(lib_of(obj)) else "VIOLATION")
             a0, raw = samples[(obj, sym)]
             print(f"  [{tag}] {obj} :: {sym[:70]}  first@{a0:#x} bytes={raw}  {dict(c)}")
-        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft} guarded_isa_dispatch={summarize.guarded_n[0]}")
+        proven_n = 0
+        proof_libs = set(a.dispatch_proof_libs.split(","))
+        if attr and bad:
+            xr = build_xrefs(f, isa_targets(map_text))
+            by_obj = collections.defaultdict(list)
+            for (obj, sym), c in by.items():
+                if (obj, sym) in summarize.unguarded and not all(k in SOFT_MNEM_X1 for k in c) and lib_of(obj) in proof_libs:
+                    by_obj[obj].append((sym, sum(c.values()), samples[(obj, sym)][0]))
+            for obj, items in sorted(by_obj.items()):
+                grp = {range_of(xr["ranges"], addr) for _, _, addr in items}
+                if None in grp:
+                    print(f"  [DISPATCH-UNPROVEN] {obj}: a flagged address is outside any function range")
+                    continue
+                okp, ev = prove_group(grp, xr, attr)
+                n = sum(cnt for _, cnt, _ in items)
+                print(f"  [{'DISPATCH-PROVEN' if okp else 'DISPATCH-UNPROVEN'}] {obj}: {len(items)} functions, {n} findings")
+                print("\n".join(ev[:12]))
+                if okp:
+                    proven_n += n
+        bad -= proven_n
+        print(f"  => violations={bad} allowed_crt_runtime_dispatch={allowed} soft_tzcnt={soft} guarded_isa_dispatch={summarize.guarded_n[0]} dispatch_proven={proven_n}")
         failed |= bad > 0
         if a.context:
             print_context(f, r, attr, allow_re, a.context)
