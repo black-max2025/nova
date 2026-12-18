@@ -149,7 +149,7 @@ impl Engine {
             .args(["--host", "127.0.0.1"])
             .args(["--port", &port.to_string()])
             .args(["--parallel", "1"])
-            .arg("--mmap") // mapped weights are reclaimable by the OS; mlock stays off (llama-server default)
+            // mmap is llama-server's default in this build (only --no-mmap exists); mlock stays off by default
             .arg("--no-webui")
             .env("LLAMA_API_KEY", &api_key)
             .stdin(Stdio::null())
