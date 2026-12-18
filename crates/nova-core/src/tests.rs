@@ -360,6 +360,11 @@ fn engine_failures_are_classified_by_what_the_engine_said() {
         k("terminate called after throwing std::bad_alloc"),
         "engine.out_of_memory"
     );
+    assert_eq!(
+        k("error: invalid argument: --mmap"),
+        "engine.invalid_arguments"
+    );
+    assert_eq!(k("process exited 0xC000001D"), "engine.unsupported_cpu");
     assert_eq!(k("some other crash"), "engine.load_failed");
     let e = c(mk("some other crash"), "plan text");
     assert!(e.details.unwrap().contains("plan text"));

@@ -127,6 +127,26 @@ fn create_kill_on_close_job() -> usize {
     }
 }
 
+/// Arguments passed to llama-server. Memory mapping is left at the engine default (on); mlock is never requested.
+/// Only flags confirmed against the pinned build's `--help` (CI step "Engine help") may be added here.
+pub fn launch_args(cfg: &EngineConfig, port: u16) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-m".into(), cfg.model.to_string_lossy().into_owned()];
+    for (k, v) in [
+        ("-c", cfg.ctx.to_string()),
+        ("-t", cfg.threads.max(1).to_string()),
+        ("-b", cfg.batch.to_string()),
+        ("-ub", cfg.ubatch.to_string()),
+        ("--host", "127.0.0.1".to_string()),
+        ("--port", port.to_string()),
+        ("--parallel", "1".to_string()),
+    ] {
+        a.push(k.into());
+        a.push(v);
+    }
+    a.push("--no-webui".into());
+    a
+}
+
 impl Engine {
     /// Start the engine and block until `/health` reports ready, the process dies, the timeout
     /// elapses, or `cancel` is set. On any failure the child is killed.
@@ -140,17 +160,7 @@ impl Engine {
         let port = free_loopback_port()?;
         let api_key = random_key();
         let mut cmd = Command::new(&cfg.exe);
-        cmd.arg("-m")
-            .arg(&cfg.model)
-            .args(["-c", &cfg.ctx.to_string()])
-            .args(["-t", &cfg.threads.max(1).to_string()])
-            .args(["-b", &cfg.batch.to_string()])
-            .args(["-ub", &cfg.ubatch.to_string()])
-            .args(["--host", "127.0.0.1"])
-            .args(["--port", &port.to_string()])
-            .args(["--parallel", "1"])
-            // mmap is llama-server's default in this build (only --no-mmap exists); mlock stays off by default
-            .arg("--no-webui")
+        cmd.args(launch_args(cfg, port))
             .env("LLAMA_API_KEY", &api_key)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -416,6 +426,26 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_args_are_exactly_the_confirmed_set() {
+        let cfg = EngineConfig {
+            exe: "llama-server.exe".into(),
+            model: "m.gguf".into(),
+            ctx: 2048,
+            threads: 4,
+            batch: 256,
+            ubatch: 128,
+            ready_timeout: Duration::from_secs(1),
+        };
+        let a = launch_args(&cfg, 8123);
+        let joined = a.join(" ");
+        assert_eq!(joined, "-m m.gguf -c 2048 -t 4 -b 256 -ub 128 --host 127.0.0.1 --port 8123 --parallel 1 --no-webui");
+        // removed/unknown flags that broke b13326 must never come back, and mmap must not be disabled or mlock forced
+        for bad in ["--mmap", "--no-mmap", "--mlock", "-march"] {
+            assert!(!a.iter().any(|x| x == bad), "{bad}");
+        }
+    }
 
     #[test]
     fn parse_chunk_extracts_tokens_reasoning_and_timings() {

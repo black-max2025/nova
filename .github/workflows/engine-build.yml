@@ -61,7 +61,7 @@ jobs:
             -DGGML_AVX512=OFF -DGGML_AVX_VNNI=OFF -DGGML_LLAMAFILE=OFF -DGGML_OPENMP=OFF `
             -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF `
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_BUILD_TOOLS=ON `
-            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DLLAMA_OPENSSL=OFF -DCMAKE_EXE_LINKER_FLAGS=/MAP -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
             -DCMAKE_C_COMPILER="$env:CLANGCL" -DCMAKE_CXX_COMPILER="$env:CLANGCL" -DCMAKE_C_FLAGS="/DWIN32 /D_WINDOWS /DWUFFS_CONFIG__AVOID_CPU_ARCH" -DCMAKE_CXX_FLAGS="/DWIN32 /D_WINDOWS /DWUFFS_CONFIG__AVOID_CPU_ARCH /EHsc /D_USE_STD_VECTOR_ALGORITHMS=0" 2>&1 | Tee-Object configure.log
           Select-String -Path configure.log -Pattern "AVX|FMA|F16C|BMI|ARCH|native" | Select-Object -First 40
       - name: Build
@@ -81,6 +81,20 @@ jobs:
           New-Item -ItemType Directory -Force dist/engine-x1 | Out-Null
           Get-ChildItem build -Recurse -Include llama-server.exe,llama-cli.exe,llama-bench.exe | Copy-Item -Destination dist/engine-x1
           Get-ChildItem build -Recurse -Filter *.dll | Copy-Item -Destination dist/engine-x1 -ErrorAction SilentlyContinue
+          # Dynamic CRT: bundle ONLY the Microsoft VC runtime DLLs the exes actually import (signature-checked); UCRT is a Windows system component.
+          $need = python tools/crt_needed.py dist/engine-x1
+          $redist = Get-ChildItem (Join-Path $env:VCToolsRedistDir "x64") -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
+          "redist dir: $($redist.FullName)"
+          $lines = @()
+          foreach ($d in ($need -split "`n" | Where-Object { $_.Trim() })) {
+            $src = Join-Path $redist.FullName $d.Trim()
+            if (-not (Test-Path $src)) { Write-Error "redist missing $d"; exit 1 }
+            $sig = Get-AuthenticodeSignature $src
+            if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "Microsoft") { Write-Error "$d signature not valid Microsoft: $($sig.Status)"; exit 1 }
+            Copy-Item $src dist/engine-x1
+            $lines += "{0} sha256={1} signer={2}" -f $d.Trim(), (Get-FileHash $src -Algorithm SHA256).Hash.ToLower(), $sig.SignerCertificate.Subject
+          }
+          $lines | Out-File crt-redist.txt -Encoding utf8; Get-Content crt-redist.txt
           New-Item -ItemType Directory -Force maps | Out-Null
           Get-ChildItem build -Recurse -Filter *.map | Copy-Item -Destination maps
           Copy-Item llama.cpp/LICENSE dist/engine-x1/LICENSE-llama.cpp
@@ -95,8 +109,25 @@ jobs:
       - name: Instruction scan (fails the job on forbidden opcodes)
         shell: pwsh
         run: |
-          $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | ForEach-Object FullName
+          $redist = (Get-Content crt-redist.txt | ForEach-Object { ($_ -split " ")[0] })
+          $files = Get-ChildItem dist/engine-x1 -Include *.exe,*.dll -Recurse | Where-Object { $redist -notcontains $_.Name } | ForEach-Object FullName
+          "scanned: $($files -join ', ')"
           python engine-build/scan_instructions.py --tier x1 --map-dir maps --context 30 --upstream-guarded "lzcnt:ma_dr_flac__" @files 2>&1 | Tee-Object scan-report.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Engine help (record exact CLI; confirms flags NOVA passes and shows the mmap/load options)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          & dist/engine-x1/llama-server.exe --help 2>&1 | Out-File engine-help.txt -Encoding utf8
+          Select-String -Path engine-help.txt -Pattern "mmap|load-mode|mlock|--parallel|--no-webui|-ub," | ForEach-Object { $_.Line }
+          foreach ($f in "--parallel","--no-webui","--host","--port","-ub","-b","-c","-t") {
+            if (-not (Select-String -Path engine-help.txt -SimpleMatch -Pattern $f -Quiet)) { Write-Error "flag $f missing from engine help"; exit 1 }
+          }
+      - name: Import gate (no unexpected non-system DLL imports; ucrtbase imported dynamically)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python tools/import_gate.py dist/engine-x1 2>&1 | Tee-Object import-gate.txt
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Dynamic dependencies (should be system DLLs only)
         if: ${{ !cancelled() }}
@@ -143,6 +174,7 @@ jobs:
           retention-days: 2
           path: |
             dist/engine-x1/llama-server.exe
+            dist/engine-x1/*.dll
             dist/engine-x1/LICENSE-llama.cpp
       - name: Package + manifest (unsigned)
         # Default condition (success()): only when the instruction scan and both inference tests passed.
@@ -172,6 +204,8 @@ jobs:
             imports.txt
             configure.log
             engine-help.txt
+            crt-redist.txt
+            import-gate.txt
             smoke-*.txt
             sde-*.txt
 

@@ -62,6 +62,8 @@ Object.assign(I18N.ar, {
   "models.measured": "السرعة المقاسة على هذا الجهاز: {v} رمز/ث", "models.unmeasured": "لم تُقس السرعة على هذا الجهاز",
 });
 Object.assign(I18N.en, {
+  "errk.engine.invalid_arguments": "NOVA passed an option this engine build does not accept (a NOVA/engine version mismatch, not a memory problem).",
+  "errk.engine.unsupported_cpu": "The engine stopped on an unsupported CPU instruction. This engine build does not match this CPU.",
   "errk.engine.out_of_memory": "The engine ran out of memory while loading this model.",
   "errk.model.weights_exceed_ram": "This model file is larger than this PC's total RAM.",
   "errk.engine.unsupported_architecture": "This engine does not support this model's architecture. Update the engine.",
@@ -71,6 +73,8 @@ Object.assign(I18N.en, {
   "load.report": "Load report",
 });
 Object.assign(I18N.ar, {
+  "errk.engine.invalid_arguments": "مرّر NOVA خيارًا لا يقبله إصدار المحرك هذا (عدم توافق إصدارات وليس مشكلة ذاكرة).",
+  "errk.engine.unsupported_cpu": "توقف المحرك عند تعليمة معالج غير مدعومة. إصدار المحرك لا يطابق هذا المعالج.",
   "errk.engine.out_of_memory": "نفدت ذاكرة المحرك أثناء تحميل هذا النموذج.",
   "errk.model.weights_exceed_ram": "حجم ملف هذا النموذج أكبر من إجمالي ذاكرة هذا الجهاز.",
   "errk.engine.unsupported_architecture": "هذا المحرك لا يدعم بنية هذا النموذج. حدّث المحرك.",

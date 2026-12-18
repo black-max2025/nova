@@ -142,6 +142,21 @@ pub(crate) fn classify_engine_failure(e: NovaError, report: &str) -> NovaError {
     let l = out.to_lowercase();
     let has = |ks: &[&str]| ks.iter().any(|k| l.contains(k));
     let (code, key) = if has(&[
+        "invalid argument",
+        "unknown argument",
+        "unrecognized option",
+        "unknown option",
+    ]) {
+        (ErrorCode::E_ENGINE_UNAVAILABLE, "engine.invalid_arguments")
+    } else if has(&[
+        "illegal instruction",
+        "sigill",
+        "0xc000001d",
+        "3221225501",
+        "unsupported cpu",
+    ]) {
+        (ErrorCode::E_ENGINE_INCOMPATIBLE, "engine.unsupported_cpu")
+    } else if has(&[
         "unknown model architecture",
         "unsupported architecture",
         "unknown architecture",
