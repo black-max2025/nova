@@ -15,7 +15,7 @@ def check(n, ok, d=""):
     return bool(ok)
 
 def finish():
-    json.dump(R, open(OUT, "w"), indent=2, ensure_ascii=False)
+    json.dump(R, open(OUT, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     sys.exit(0 if all(v["ok"] for v in R["checks"].values()) else 1)
 
 env = dict(os.environ, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORT}")

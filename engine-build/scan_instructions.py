@@ -221,9 +221,20 @@ def summarize(findings_all, attr, allow_re):
 REF_MNEM = ("call", "jmp")
 
 
-def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_start):
-    """Collect (target -> [src]) for call/jmp/jcc immediates and rip-relative lea; first guard load address per function."""
-    for insn in md.disasm(code, base):
+def sweep(code, base, md):
+    """Linear sweep that resynchronises after undecodable bytes (data in code)."""
+    off = 0
+    while off < len(code):
+        last = off
+        for insn in md.disasm(code[off:], base + off):
+            yield insn
+            last = insn.address + insn.size - base
+        off = last if last > off else off + 1
+
+
+def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_of):
+    """Collect (target -> [src]) for call/jmp/jcc immediates and rip-relative lea; first guard-global load per function."""
+    for insn in sweep(code, base, md):
         m = insn.mnemonic
         tgt = None
         if (m in REF_MNEM or m.startswith("j")) and insn.operands and insn.operands[0].type == X.X86_OP_IMM:
@@ -234,42 +245,48 @@ def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_start):
                 tgt = insn.address + insn.size + int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
         if tgt is not None:
             refs.setdefault(tgt, []).append(insn.address)
-        if guard_targets and fn_start not in guard_first and "rip" in insn.op_str:
+        if guard_targets and "rip" in insn.op_str:
             mm = RIP_RE.search(insn.op_str)
             if mm:
                 d = int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
                 g = guard_targets.get(insn.address + insn.size + d)
-                if g:
-                    guard_first[fn_start] = (insn.address, g)
+                f = fn_of(insn.address)
+                if g and f is not None and f[0] not in guard_first:
+                    guard_first[f[0]] = (insn.address, g)
 
 
-def build_xrefs(path, guard_targets):
+def build_xrefs(path, guard_targets, attr):
+    """Spans = consecutive map symbols (covers pdata-less asm leaf routines); sweep every executable section."""
     pe = pefile.PE(path, fast_load=False)
     md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
     md.detail = True
-    ranges, _ = code_ranges(pe)
     ib = pe.OPTIONAL_HEADER.ImageBase
-    refs, guard_first, starts = {}, {}, []
-    for b, e in sorted(ranges):
-        starts.append((ib + b, ib + e))
-        xref_bytes(pe.get_data(b, e - b), ib + b, md, guard_targets, refs, guard_first, ib + b)
-    reloc_targets = set()
-    if hasattr(pe, "DIRECTORY_ENTRY_BASERELOC") or True:
-        try:
-            pe.parse_data_directories([pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_BASERELOC"]])
-            for blk in getattr(pe, "DIRECTORY_ENTRY_BASERELOC", []):
-                for en in blk.entries:
-                    if en.type == 10 and en.rva:  # IMAGE_REL_BASED_DIR64
-                        try:
-                            reloc_targets.add(struct.unpack("<Q", pe.get_data(en.rva, 8))[0])
-                        except Exception:
-                            pass
-        except Exception:
-            pass
-    return {"refs": refs, "guard_first": guard_first, "ranges": starts, "reloc": reloc_targets}
+    starts = sorted({sv for sv, _, _ in attr.syms})
+    spans = list(zip(starts, starts[1:] + [1 << 62]))
+
+    def fn_of(addr):
+        i = bisect.bisect_right(starts, addr) - 1
+        return spans[i] if i >= 0 else None
+
+    refs, guard_first = {}, {}
+    for sec in pe.sections:
+        if sec.Characteristics & 0x20000000:
+            n = min(sec.Misc_VirtualSize, sec.SizeOfRawData) or sec.Misc_VirtualSize
+            xref_bytes(pe.get_data(sec.VirtualAddress, n), ib + sec.VirtualAddress, md, guard_targets, refs, guard_first, fn_of)
+    ptr_targets = set()
+    for sec in pe.sections:
+        if sec.Characteristics & 0x20000000:
+            continue
+        data = sec.get_data()
+        for i in range(0, len(data) - 7, 4):
+            ptr_targets.add(struct.unpack_from("<Q", data, i)[0])      # absolute pointers (any alignment of 4)
+            ptr_targets.add(ib + struct.unpack_from("<I", data, i)[0])  # 32-bit RVA tables
+    return {"refs": refs, "guard_first": guard_first, "ranges": spans, "reloc": ptr_targets, "fn_of": fn_of, "pe": pe, "ib": ib}
 
 
-def range_of(ranges, addr):
+def range_of(ranges, addr, fn_of=None):
+    if fn_of:
+        return fn_of(addr)
     i = bisect.bisect_right([r[0] for r in ranges], addr) - 1
     if i >= 0 and ranges[i][0] <= addr < ranges[i][1]:
         return ranges[i]
@@ -285,7 +302,7 @@ def prove_group(group_ranges, xr, attr):
             if not (gs <= tgt < ge):
                 continue
             for src in srcs:
-                sr = range_of(xr["ranges"], src)
+                sr = range_of(xr["ranges"], src, xr.get("fn_of"))
                 if sr is not None and sr in gset:
                     continue  # internal to the flagged group
                 external += 1
@@ -296,13 +313,48 @@ def prove_group(group_ranges, xr, attr):
                 else:
                     ok = False
                     ev.append(f"    ref {src:#x} -> {tgt:#x} from {name[0]}::{name[1]} NOT GUARDED")
-        if any(gs <= t < ge for t in xr["reloc"]):
+        hits = [t for t in xr["reloc"] if gs <= t < ge]
+        if hits:
             ok = False
-            ev.append(f"    data pointer (relocation) to {gs:#x}: reachable via table, NOT PROVEN")
+            ev.append(f"    data pointer/RVA table entry to {hits[0]:#x} (function {gs:#x}): reachable via a table, NOT PROVEN")
     if external == 0:
         ok = False
         ev.append("    no direct external reference found: NOT PROVEN")
     return ok, ev
+
+
+def md_for_dump():
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    md.detail = True
+    return md
+
+
+def dump_unproven(xr, attr, md, spans):
+    """Diagnostics for a group that could not be proven: where are the entry points referenced from, and what does the code look like."""
+    pe, ib = xr["pe"], xr["ib"]
+    for (st, en) in spans:
+        obj, sym = attr.lookup(st)
+        print(f"    -- {obj}::{sym} span {st:#x}-{en:#x}")
+        raw_va = struct.pack("<Q", st)
+        raw_rva = struct.pack("<I", st - ib)
+        for sec in pe.sections:
+            d = sec.get_data()
+            for needle, kind in ((raw_va, "abs64"), (raw_rva, "rva32")):
+                i = d.find(needle)
+                while i >= 0 and i < len(d):
+                    where = ib + sec.VirtualAddress + i
+                    print(f"       {kind} at {where:#x} in {sec.Name.rstrip(bytes(1)).decode(errors='replace')} ({attr.lookup(where)[0]}::{attr.lookup(where)[1]})")
+                    i = d.find(needle, i + 1)
+                    if i > 0 and kind == "abs64" and i > 10**9:
+                        break
+        try:
+            code = pe.get_data(st - ib, min(en - st, 160))
+            for k, insn in enumerate(md.disasm(code, st)):
+                if k >= 28:
+                    break
+                print(f"       {insn.address:#x} {insn.mnemonic} {insn.op_str}")
+        except Exception as e:
+            print("       (disassembly failed:", e, ")")
 
 
 def guard_selftest(md, bad):
@@ -332,7 +384,7 @@ def dispatch_selftest(md):
         rg = []
         for base, code in parts:
             rg.append((base, base + len(code)))
-            xref_bytes(code, base, md, gt, refs, gf, base)
+            xref_bytes(code, base, md, gt, refs, gf, lambda a, rg=tuple(rg): next((r for r in rg if r[0] <= a < r[1]), None))
         return prove_group({grp}, {"refs": refs, "guard_first": gf, "ranges": rg, "reloc": set()}, None)[0]
     cases = [
         ("variant reached only through guarded dispatcher", run([(0x1000, disp_guarded), (0x1100, variant)], (0x1100, 0x1107)), True),
@@ -469,13 +521,13 @@ def main():
         proven_n = 0
         proof_libs = set(a.dispatch_proof_libs.split(","))
         if attr and bad:
-            xr = build_xrefs(f, isa_targets(map_text))
+            xr = build_xrefs(f, isa_targets(map_text), attr)
             by_obj = collections.defaultdict(list)
             for (obj, sym), c in by.items():
                 if (obj, sym) in summarize.unguarded and not all(k in SOFT_MNEM_X1 for k in c) and lib_of(obj) in proof_libs:
                     by_obj[obj].append((sym, sum(c.values()), samples[(obj, sym)][0]))
             for obj, items in sorted(by_obj.items()):
-                grp = {range_of(xr["ranges"], addr) for _, _, addr in items}
+                grp = {range_of(xr["ranges"], addr, xr["fn_of"]) for _, _, addr in items}
                 if None in grp:
                     print(f"  [DISPATCH-UNPROVEN] {obj}: a flagged address is outside any function range")
                     continue
@@ -483,6 +535,8 @@ def main():
                 n = sum(cnt for _, cnt, _ in items)
                 print(f"  [{'DISPATCH-PROVEN' if okp else 'DISPATCH-UNPROVEN'}] {obj}: {len(items)} functions, {n} findings")
                 print("\n".join(ev[:12]))
+                if not okp:
+                    dump_unproven(xr, attr, md_for_dump(), sorted(grp)[:3])
                 if okp:
                     proven_n += n
         bad -= proven_n
