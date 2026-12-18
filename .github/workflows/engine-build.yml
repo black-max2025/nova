@@ -209,6 +209,36 @@ jobs:
             smoke-*.txt
             sde-*.txt
 
+  isa-probe:
+    # Diagnostic: where do CPUID, IsProcessorFeaturePresent, KUSER_SHARED_DATA and the VC runtime disagree under SDE -snb?
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build probes (/MD and /MT) and run native + SDE -snb
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /O1 /MD tools\cpu_probe.c /Fe:probe_md.exe
+          cl /nologo /O1 /MT tools\cpu_probe.c /Fe:probe_mt.exe
+          copy /Y "%VCToolsRedistDir%x64\Microsoft.VC145.CRT\*.dll" . 2>nul
+          copy /Y "%VCToolsRedistDir%x64\Microsoft.VC143.CRT\*.dll" . 2>nul
+          dir *.dll
+      - name: Run
+        shell: pwsh
+        run: |
+          $o = @()
+          foreach ($e in "probe_md.exe","probe_mt.exe") { $o += "===== NATIVE $e (runner CPU)"; $o += (& ./$e 2>&1) }
+          curl.exe -fL --retry 3 -o sde.tar.xz "https://downloadmirror.intel.com/859732/sde-external-9.58.0-2025-06-16-win.tar.xz"
+          tar -xf sde.tar.xz
+          $sde = (Get-ChildItem -Recurse -Filter sde.exe | Select-Object -First 1).FullName
+          foreach ($e in "probe_md.exe","probe_mt.exe") { $o += "===== SDE -snb $e"; $o += (& $sde -snb -- ./$e 2>&1); $o += "exit=$LASTEXITCODE" }
+          $o | Tee-Object isa-probe.txt
+          (Get-Item .\VCRUNTIME140.dll -ErrorAction SilentlyContinue).VersionInfo.FileVersion | Tee-Object -Append isa-probe.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        continue-on-error: true
+        with: { name: isa-probe, retention-days: 7, path: isa-probe.txt }
+
   test-installer:
     # TEST BUILD ONLY (unsigned, never published as a release): installer with the SDE-verified engine and NO
     # model weights, for acceptance on the real reference PC. The instruction scan above remains a failing gate.
