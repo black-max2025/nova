@@ -216,7 +216,32 @@ jobs:
           python tools/verify_no_weights.py $inst out/manifest.json out/NOVA-TEST-BUILD-x64-setup.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
           (Get-FileHash out/NOVA-TEST-BUILD-x64-setup.exe -Algorithm SHA256).Hash | Tee-Object out/SHA256.txt
+      - name: Installed-UI flow with REAL engine (native picker import, load, EN and AR chat). Not X1 hardware evidence.
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $m = (Get-Content crates/nova-core/models-catalog.json -Raw | ConvertFrom-Json) | Where-Object recommended | Select-Object -First 1
+          $mdir = Join-Path $env:RUNNER_TEMP "ext-models"; New-Item -ItemType Directory -Force $mdir | Out-Null
+          $gguf = Join-Path $mdir "external-test.gguf"
+          curl.exe -fL --retry 3 -o $gguf $m.url
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ((Get-FileHash $gguf -Algorithm SHA256).Hash.ToLower() -ne $m.sha256) { Write-Error "hash mismatch"; exit 1 }
+          pip install websocket-client
+          New-Item -ItemType Directory -Force out | Out-Null
+          Push-Location src-tauri
+          npx --yes @tauri-apps/cli@2 build --config tauri.bundle-engine.conf.json --config tauri.e2e.conf.json
+          Pop-Location
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Sort-Object LastWriteTime | Select-Object -Last 1
+          $inst = Join-Path $env:RUNNER_TEMP "nova-e2e-install"
+          Start-Process $setup.FullName -ArgumentList "/S","/D=$inst" -Wait
+          $exe = Get-ChildItem $inst -Filter *.exe -Recurse | Where-Object { $_.Name -eq "nova-desktop.exe" } | Select-Object -First 1
+          $data = Join-Path $env:APPDATA "ai.nova.local.e2e"
+          python tests/e2e/installed_real.py $exe.FullName $gguf $data out/installed-ui-real.json
+          $rc = $LASTEXITCODE
+          Get-Content out/installed-ui-real.json -ErrorAction SilentlyContinue
+          if ($rc -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NOVA-test-installer-no-model
           retention-days: 14

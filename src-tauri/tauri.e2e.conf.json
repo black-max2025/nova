@@ -1,0 +1,15 @@
+{
+  "productName": "NOVA E2E (test build)",
+  "identifier": "ai.nova.local.e2e",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "NOVA E2E (test build)",
+        "width": 1100,
+        "height": 720,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"
+      }
+    ]
+  }
+}
