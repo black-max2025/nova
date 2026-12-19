@@ -106,6 +106,14 @@ impl Core {
         let obj =
             |props: Value, req: &[&str]| json!({"type":"object","properties":props,"required":req});
         vec![
+            spec("storage_report", "Read-only inventory of whole drives (default C:\\ and D:\\) or folders: size per top-level folder, largest files, which locations are protected (Windows, installed apps, databases, VMs, cloud). Never changes anything.",
+                obj(json!({"paths":{"type":"array","items":{"type":"string"}}}), &[]), false),
+            spec("usage_classes", "Classify files in a granted folder as frequent/occasional/rare/duplicate/unknown from recorded evidence (with confidence and evidence). Unknown means not enough evidence, never 'unused'.",
+                obj(json!({"root":{"type":"string"},"limit":{"type":"integer"}}), &["root"]), false),
+            spec("pin_path", "Pin a file/folder so organization and cleanup never touch it (or unpin).",
+                obj(json!({"path":{"type":"string"},"pinned":{"type":"boolean"}}), &["path"]), false),
+            spec("propose_context_organization", "Plan organizing a flat folder such as the Desktop by project/context. Keeps shortcuts, pinned and protected items. Creates ONE approval for the whole plan; nothing moves before the user approves.",
+                obj(json!({"root":{"type":"string"}}), &["root"]), true),
             spec("job_status", "Progress of a background file operation (use the op_id returned after the user approved a plan): done/skipped counts and the exact reason each skipped file was not moved.",
                 obj(json!({"op_id":{"type":"string"}}), &["op_id"]), false),
             spec("system_overview", "Current CPU, RAM and disk usage of this PC.", obj(json!({}), &[]), false),
@@ -293,6 +301,7 @@ impl Core {
                 match self.fs_read_text(p, max * 4) {
                     Err(e) => ToolOutcome::from_err(e),
                     Ok((text, truncated, size)) => {
+                        let _ = self.db.lock().unwrap().usage_record(p, "read_text_file");
                         let text: String = text.chars().take(max).collect();
                         ToolOutcome::ok(
                             json!({"path": p, "size_bytes": size, "truncated": truncated,
@@ -346,6 +355,49 @@ impl Core {
                     Err(e) => ToolOutcome::from_err(e),
                 }
             }
+            "storage_report" => {
+                let paths: Vec<String> = a
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|v| {
+                        v.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match self.storage_report(&paths) {
+                    Ok(v) => ToolOutcome::ok(v),
+                    Err(x) => ToolOutcome::from_err(x),
+                }
+            }
+            "usage_classes" => match str_arg(a, "root") {
+                Some(r) => match self.usage_classify(
+                    r,
+                    a.get("limit").and_then(Value::as_u64).unwrap_or(20) as usize,
+                ) {
+                    Ok(v) => ToolOutcome::ok(v),
+                    Err(x) => ToolOutcome::from_err(x),
+                },
+                None => ToolOutcome::err("missing 'root'"),
+            },
+            "pin_path" => match str_arg(a, "path") {
+                Some(p) => {
+                    let on = a.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+                    match self.pin_path(p, on) {
+                        Ok(()) => ToolOutcome::ok(json!({"path": p, "pinned": on})),
+                        Err(x) => ToolOutcome::from_err(x),
+                    }
+                }
+                None => ToolOutcome::err("missing 'path'"),
+            },
+            "propose_context_organization" => match str_arg(a, "root") {
+                Some(r) => match self.propose_context_organization(r) {
+                    Ok((v, Some(ap))) => ToolOutcome::pending(v, ap),
+                    Ok((v, None)) => ToolOutcome::ok(v),
+                    Err(x) => ToolOutcome::from_err(x),
+                },
+                None => ToolOutcome::err("missing 'root'"),
+            },
             "job_status" => match str_arg(a, "op_id") {
                 Some(id) => match self.job_status(id) {
                     Ok(v) => ToolOutcome::ok(v),

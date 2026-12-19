@@ -179,3 +179,55 @@ impl Db {
         Ok(c)
     }
 }
+
+impl Db {
+    pub fn usage_record(&self, path: &str, source: &str) -> NovaResult<()> {
+        self.conn
+            .execute(
+                "INSERT INTO usage_events(path,ts,source) VALUES(?1,?2,?3)",
+                params![path, now(), source],
+            )
+            .map_err(internal)?;
+        Ok(())
+    }
+    /// (uses in the last 30 days, total uses, age in days of the latest use)
+    pub fn usage_summary(&self, path: &str) -> NovaResult<(u32, u32, Option<u64>)> {
+        let t = now();
+        let (recent, total, last): (i64, i64, Option<i64>) = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(SUM(ts>=?2),0), COUNT(*), MAX(ts) FROM usage_events WHERE path=?1",
+                params![path, t - 30 * 86400],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(internal)?;
+        Ok((
+            recent as u32,
+            total as u32,
+            last.map(|l| ((t - l).max(0) / 86400) as u64),
+        ))
+    }
+    pub fn pin_set(&self, path: &str, on: bool) -> NovaResult<()> {
+        if on {
+            self.conn
+                .execute(
+                    "INSERT OR IGNORE INTO pins(path,created) VALUES(?1,?2)",
+                    params![path, now()],
+                )
+                .map_err(internal)?;
+        } else {
+            self.conn
+                .execute("DELETE FROM pins WHERE path=?1", [path])
+                .map_err(internal)?;
+        }
+        Ok(())
+    }
+    pub fn pins(&self) -> NovaResult<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT path FROM pins ORDER BY path")
+            .map_err(internal)?;
+        let rows = st.query_map([], |r| r.get(0)).map_err(internal)?;
+        rows.collect::<Result<_, _>>().map_err(internal)
+    }
+}

@@ -81,6 +81,8 @@ pub struct ScanResult {
 
 /// Recursively list regular files under `root` (must be inside an allowed root). Reparse points/symlinks are never
 /// followed or listed. Every directory is validated by the guard.
+pub mod storage;
+
 pub fn scan(guard: &PathGuard, root: &str, filter: &Filter) -> NovaResult<ScanResult> {
     let root_p = guard.resolve(root, false)?;
     let mut out = Vec::new();

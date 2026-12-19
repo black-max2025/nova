@@ -793,3 +793,69 @@ fn durable_job_resumes_after_restart_skips_with_reasons_and_undoes() {
     // the model can read progress through the tool
     assert!(core.tool_execute("job_status", &json!({"op_id": op})).ok);
 }
+
+#[test]
+fn storage_agent_reports_classifies_pins_and_organizes_desktop_via_one_approval() {
+    let d = tempfile::tempdir().unwrap();
+    let desk = d.path().join("Desktop");
+    std::fs::create_dir_all(&desk).unwrap();
+    for n in [
+        "alpha-spec.docx",
+        "alpha-plan.txt",
+        "alpha-budget.xlsx",
+        "holiday.jpg",
+        "Tool.lnk",
+        "keep.pdf",
+    ] {
+        std::fs::write(desk.join(n), n).unwrap();
+    }
+    let core = Core::open(&d.path().join("data")).unwrap();
+    core.fs_root_add(&desk, true).unwrap();
+    let root = core.fs_roots()[0].path.clone();
+    // real inventory of a real directory (read-only)
+    let o = core.tool_execute(
+        "storage_report",
+        &json!({"paths": [desk.to_string_lossy()]}),
+    );
+    assert!(o.ok, "{:?}", o.result);
+    assert_eq!(o.result["reports"][0]["total_files"], 6);
+    // pin + usage evidence through NOVA
+    assert!(
+        core.tool_execute("pin_path", &json!({"path": format!("{root}/keep.pdf")}))
+            .ok
+    );
+    core.db
+        .lock()
+        .unwrap()
+        .usage_record(&format!("{root}/alpha-plan.txt"), "read_text_file")
+        .unwrap();
+    let u = core.tool_execute("usage_classes", &json!({"root": root}));
+    assert!(u.ok);
+    let classes = &u.result["classes"];
+    assert!(
+        classes["occasional"].as_u64().unwrap_or(0) >= 1
+            && classes["frequent"].as_u64().unwrap_or(0) >= 1,
+        "{classes}"
+    );
+    assert!(u.result["note"]
+        .as_str()
+        .unwrap()
+        .contains("never means unused"));
+    // context plan: ONE approval for the whole Desktop plan, shortcuts and pins stay put
+    let o = core.tool_execute("propose_context_organization", &json!({"root": root}));
+    let ap = o.approval.expect("approval");
+    assert_eq!(o.result["moves"], 4);
+    assert!(
+        desk.join("alpha-spec.docx").exists(),
+        "nothing moves before approval"
+    );
+    core.approval_resolve(&ap.id, &ap.nonce, true, true)
+        .unwrap();
+    let r = core.approval_apply(&ap.id).unwrap();
+    let op = r["op_id"].as_str().unwrap();
+    let s = core.job_run(op).unwrap();
+    assert_eq!(s["counts"]["done"], 4, "{s}");
+    assert!(desk.join("Projects/alpha/alpha-spec.docx").exists());
+    assert!(desk.join("Images/holiday.jpg").exists());
+    assert!(desk.join("Tool.lnk").exists() && desk.join("keep.pdf").exists());
+}

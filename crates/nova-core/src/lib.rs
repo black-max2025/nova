@@ -24,6 +24,7 @@ use std::time::Duration;
 pub mod features;
 pub mod jobs;
 pub mod settings;
+pub mod storage;
 pub mod timeparse;
 pub mod tools;
 
