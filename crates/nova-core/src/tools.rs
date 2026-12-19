@@ -106,8 +106,10 @@ impl Core {
         let obj =
             |props: Value, req: &[&str]| json!({"type":"object","properties":props,"required":req});
         vec![
-            spec("storage_report", "Read-only inventory of whole drives (default C:\\ and D:\\) or folders: size per top-level folder, largest files, which locations are protected (Windows, installed apps, databases, VMs, cloud). Never changes anything.",
-                obj(json!({"paths":{"type":"array","items":{"type":"string"}}}), &[]), false),
+            spec("list_storage_locations", "Discover every mounted drive (any letter: internal, external, USB, optical, network) and the user's Desktop/Downloads/Documents/Pictures/Videos folders.",
+                obj(json!({}), &[]), false),
+            spec("storage_report", "Read-only inventory. With no paths: FULL scan of every readable local drive (network drives only if include_network). With paths: selective scan of those drives/folders. Reports size per top-level folder, largest files, inaccessible paths with exact reasons, and protected locations (Windows, apps, databases, VMs, cloud). Never changes anything. size per top-level folder, largest files, which locations are protected (Windows, installed apps, databases, VMs, cloud). Never changes anything.",
+                obj(json!({"paths":{"type":"array","items":{"type":"string"}},"include_network":{"type":"boolean"}}), &[]), false),
             spec("usage_classes", "Classify files in a granted folder as frequent/occasional/rare/duplicate/unknown from recorded evidence (with confidence and evidence). Unknown means not enough evidence, never 'unused'.",
                 obj(json!({"root":{"type":"string"},"limit":{"type":"integer"}}), &["root"]), false),
             spec("pin_path", "Pin a file/folder so organization and cleanup never touch it (or unpin).",
@@ -355,6 +357,7 @@ impl Core {
                     Err(e) => ToolOutcome::from_err(e),
                 }
             }
+            "list_storage_locations" => ToolOutcome::ok(self.storage_locations()),
             "storage_report" => {
                 let paths: Vec<String> = a
                     .get("paths")
@@ -365,7 +368,12 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
-                match self.storage_report(&paths) {
+                match self.storage_report(
+                    &paths,
+                    a.get("include_network")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                ) {
                     Ok(v) => ToolOutcome::ok(v),
                     Err(x) => ToolOutcome::from_err(x),
                 }

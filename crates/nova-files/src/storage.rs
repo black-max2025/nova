@@ -147,7 +147,19 @@ pub struct Inventory {
     pub folders: Vec<FolderUsage>,
     pub top_files: Vec<(String, u64)>,
     pub access_denied: u64,
+    /// Precise reason per inaccessible path (first 200); `access_denied` is the full count. Nothing is silently omitted.
+    pub inaccessible: Vec<(String, String)>,
     pub cloud_placeholders: u64,
+}
+
+impl Inventory {
+    fn deny(&mut self, path: &str, e: &std::io::Error) {
+        self.access_denied += 1;
+        if self.inaccessible.len() < 200 {
+            self.inaccessible
+                .push((path.to_string(), crate::classify_io(e)));
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -171,6 +183,7 @@ pub fn inventory(root: &str, max_entries: u64, top_n: usize) -> Inventory {
         folders: vec![],
         top_files: vec![],
         access_denied: 0,
+        inaccessible: vec![],
         cloud_placeholders: 0,
     };
     let mut tops: Vec<(String, u64)> = vec![];
@@ -183,16 +196,19 @@ pub fn inventory(root: &str, max_entries: u64, top_n: usize) -> Inventory {
     };
     let rd = match std::fs::read_dir(root) {
         Ok(r) => r,
-        Err(_) => {
-            inv.access_denied += 1;
+        Err(e) => {
+            inv.deny(root, &e);
             return inv;
         }
     };
     for ent in rd.flatten() {
         let path = ent.path();
-        let Ok(md) = std::fs::symlink_metadata(&path) else {
-            inv.access_denied += 1;
-            continue;
+        let md = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                inv.deny(&path.to_string_lossy(), &e);
+                continue;
+            }
         };
         if md.is_file() {
             loose.bytes += md.len();
@@ -235,9 +251,9 @@ fn walk(
     while let Some(d) = stack.pop() {
         let rd = match std::fs::read_dir(&d) {
             Ok(r) => r,
-            Err(_) => {
+            Err(e) => {
                 fu.access_denied += 1;
-                inv.access_denied += 1;
+                inv.deny(&d.to_string_lossy(), &e);
                 continue;
             }
         };
@@ -247,10 +263,13 @@ fn walk(
                 return;
             }
             inv.entries_visited += 1;
-            let Ok(md) = std::fs::symlink_metadata(ent.path()) else {
-                fu.access_denied += 1;
-                inv.access_denied += 1;
-                continue;
+            let md = match std::fs::symlink_metadata(ent.path()) {
+                Ok(m) => m,
+                Err(e) => {
+                    fu.access_denied += 1;
+                    inv.deny(&ent.path().to_string_lossy(), &e);
+                    continue;
+                }
             };
             let ft = md.file_type();
             if ft.is_symlink() {
@@ -702,4 +721,114 @@ mod tests {
         let small = inventory(&d.path().to_string_lossy(), 1, 5);
         assert!(small.truncated);
     }
+}
+
+// ---------------- dynamic storage discovery ----------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Volume {
+    pub root: String,
+    /// fixed | removable | network | optical | ramdisk | unknown
+    pub kind: &'static str,
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+    pub readable: bool,
+}
+
+#[cfg(windows)]
+pub fn volumes() -> Vec<Volume> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    let mask = unsafe { GetLogicalDrives() };
+    let mut out = vec![];
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let root = format!("{}:\\", (b'A' + i as u8) as char);
+        let w: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
+            2 => "removable",
+            3 => "fixed",
+            4 => "network",
+            5 => "optical",
+            6 => "ramdisk",
+            _ => "unknown",
+        };
+        let (mut free, mut total, mut tf) = (0u64, 0u64, 0u64);
+        let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut total, &mut tf) } != 0;
+        out.push(Volume {
+            readable: ok && std::fs::read_dir(&root).is_ok(),
+            root,
+            kind,
+            total_bytes: ok.then_some(total),
+            free_bytes: ok.then_some(free),
+        });
+    }
+    out
+}
+
+/// Non-Windows (tests/dev): mounted file systems from /proc/mounts, skipping pseudo file systems.
+#[cfg(not(windows))]
+pub fn volumes() -> Vec<Volume> {
+    let m = std::fs::read_to_string("/proc/mounts").unwrap_or_default();
+    let mut out: Vec<Volume> = vec![];
+    for l in m.lines() {
+        let mut it = l.split_whitespace();
+        let (dev, mnt, fs) = (
+            it.next().unwrap_or(""),
+            it.next().unwrap_or(""),
+            it.next().unwrap_or(""),
+        );
+        if !dev.starts_with('/') && !matches!(fs, "nfs" | "cifs" | "smbfs") {
+            continue;
+        }
+        let kind = if matches!(fs, "nfs" | "cifs" | "smbfs") {
+            "network"
+        } else {
+            "fixed"
+        };
+        let mnt = mnt.replace("\\040", " ");
+        if out.iter().any(|v| v.root == mnt) {
+            continue;
+        }
+        out.push(Volume {
+            readable: std::fs::read_dir(&mnt).is_ok(),
+            root: mnt,
+            kind,
+            total_bytes: None,
+            free_bytes: None,
+        });
+    }
+    out
+}
+
+/// Well-known user folders that exist on this PC (profile, Desktop, Downloads, Documents, Pictures, Videos, Music).
+/// Redirected folders (e.g. OneDrive-backed Desktop) are found as long as they live under the profile or OneDrive.
+pub fn user_folders() -> Vec<(String, String)> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+    if home.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![("profile".to_string(), home.clone())];
+    let bases = [home.clone(), std::env::var("OneDrive").unwrap_or_default()];
+    for name in [
+        "Desktop",
+        "Downloads",
+        "Documents",
+        "Pictures",
+        "Videos",
+        "Music",
+    ] {
+        for b in bases.iter().filter(|b| !b.is_empty()) {
+            let p = Path::new(b).join(name);
+            if p.is_dir() && !out.iter().any(|(_, x)| *x == p.to_string_lossy()) {
+                out.push((name.to_lowercase(), p.to_string_lossy().to_string()));
+            }
+        }
+    }
+    out
 }

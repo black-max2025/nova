@@ -44,18 +44,55 @@ impl Core {
         }
     }
 
-    /// Read-only inventory of whole drives/folders (metadata only, no contents, nothing changed).
-    pub fn storage_report(&self, paths: &[String]) -> NovaResult<Value> {
+    /// Every storage location NOVA can discover right now: all mounted volumes (any drive letter: internal, external,
+    /// USB, optical, mapped network) and the user's well-known folders. Nothing is hard-coded.
+    pub fn storage_locations(&self) -> Value {
+        let vols: Vec<Value> = storage::volumes().iter().map(|v| json!(v)).collect();
+        let folders: Vec<Value> = storage::user_folders()
+            .iter()
+            .map(|(k, p)| json!({"name": k, "path": p}))
+            .collect();
+        json!({"volumes": vols, "user_folders": folders,
+            "note": "Network drives are scanned only when requested (include_network). Cloud-synced folders appear as normal folders; online-only placeholders are detected and never downloaded."})
+    }
+
+    /// Full accessible-storage scan (no `paths`: every readable local volume, plus network drives only if
+    /// `include_network`) or a selective scan of the given drives/folders. Unreadable volumes and paths are reported
+    /// with the precise reason; the scan always continues with the rest.
+    pub fn storage_report(&self, paths: &[String], include_network: bool) -> NovaResult<Value> {
+        self.storage_report_capped(paths, include_network, INVENTORY_MAX_ENTRIES)
+    }
+
+    pub fn storage_report_capped(
+        &self,
+        paths: &[String],
+        include_network: bool,
+        cap: u64,
+    ) -> NovaResult<Value> {
+        let mut unreadable: Vec<Value> = vec![];
+        let mode;
         let targets: Vec<String> = if paths.is_empty() {
-            ["C:\\", "D:\\"]
-                .iter()
-                .filter(|p| Path::new(p).exists())
-                .map(|p| p.to_string())
-                .collect()
+            mode = "full_accessible_storage";
+            let mut t = vec![];
+            for v in storage::volumes() {
+                if v.kind == "network" && !include_network {
+                    unreadable.push(
+                        json!({"root": v.root, "reason": "network_drive_skipped_unless_requested"}),
+                    );
+                } else if v.kind == "optical" && !v.readable {
+                    unreadable.push(json!({"root": v.root, "reason": "no_media"}));
+                } else if !v.readable {
+                    unreadable.push(json!({"root": v.root, "reason": "volume_not_readable"}));
+                } else {
+                    t.push(v.root);
+                }
+            }
+            t
         } else {
+            mode = "selective";
             paths.to_vec()
         };
-        if targets.is_empty() {
+        if targets.is_empty() && unreadable.is_empty() {
             return Err(e(ErrorCode::E_NOT_FOUND, "storage.no_drives"));
         }
         let mut out = vec![];
@@ -64,7 +101,7 @@ impl Core {
                 out.push(json!({"root": t, "error": "not_a_folder_or_not_found"}));
                 continue;
             }
-            let inv = storage::inventory(t, INVENTORY_MAX_ENTRIES, 15);
+            let inv = storage::inventory(t, cap, 15);
             let folders: Vec<Value> = inv
                 .folders
                 .iter()
@@ -74,6 +111,7 @@ impl Core {
                 .collect();
             out.push(json!({"root": inv.root, "total_bytes": inv.total_bytes, "total_files": inv.total_files,
                 "entries_visited": inv.entries_visited, "truncated": inv.truncated, "access_denied": inv.access_denied,
+                "inaccessible": inv.inaccessible.iter().map(|(p, r)| json!({"path": p, "reason": r})).collect::<Vec<_>>(),
                 "cloud_placeholders_not_counted": inv.cloud_placeholders, "folders": folders,
                 "largest_files": inv.top_files.iter().map(|(p, s)| json!({"path": p, "bytes": s, "protected": storage::protection(p).map(|x| x.class)})).collect::<Vec<_>>()}));
         }
@@ -83,8 +121,10 @@ impl Core {
             json!({"roots": targets}),
             "ok",
         );
-        Ok(json!({"reports": out, "mode": "read_only_metadata",
-            "note": "Protected Windows/app/database/VM/cloud locations are reported but never moved or deleted by NOVA; use Storage Sense (Settings → System → Storage) for system cleanup."}))
+        Ok(
+            json!({"reports": out, "mode": mode, "unreadable_volumes": unreadable, "read_only": true,
+            "note": "Protected Windows/app/database/VM/cloud locations are reported but never moved or deleted by NOVA; use Storage Sense (Settings → System → Storage) for system cleanup."}),
+        )
     }
 
     /// Classify files under a granted folder by usage evidence. Never "unused" from age alone.
@@ -147,6 +187,8 @@ impl Core {
         );
         Ok(
             json!({"root": root, "files": files.files.len(), "classes": counts, "last_access_reliable": atime_ok,
+            "skipped_paths": files.skipped_paths.iter().map(|(p, r)| json!({"path": p, "reason": r})).collect::<Vec<_>>(),
+            "skipped_count": files.skipped_reparse_or_denied,
             "sample": sample,
             "note": "Classes come from recorded evidence only. 'unknown' means there is not enough evidence; it never means unused. Windows 'Recent' history is not read unless the user enables it."}),
         )

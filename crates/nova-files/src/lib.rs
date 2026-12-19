@@ -76,6 +76,8 @@ pub struct ScanResult {
     pub root: String,
     pub files: Vec<FileEntry>,
     pub skipped_reparse_or_denied: usize,
+    /// Precise reason for (up to 200 of) the skipped paths; `skipped_reparse_or_denied` is the full count.
+    pub skipped_paths: Vec<(String, String)>,
     pub truncated: bool,
 }
 
@@ -87,27 +89,44 @@ pub fn scan(guard: &PathGuard, root: &str, filter: &Filter) -> NovaResult<ScanRe
     let root_p = guard.resolve(root, false)?;
     let mut out = Vec::new();
     let mut skipped = 0usize;
+    let mut skipped_paths: Vec<(String, String)> = Vec::new();
+    let mut note = |p: &str, why: String| {
+        if skipped_paths.len() < 200 {
+            skipped_paths.push((p.to_string(), why));
+        }
+    };
     let mut stack = vec![root_p.clone()];
     let mut truncated = false;
     while let Some(dir) = stack.pop() {
         let ds = dir.to_string_lossy().to_string();
         if guard.resolve(&ds, false).is_err() {
             skipped += 1;
+            note(&ds, "outside_granted_folders".into());
             continue;
         }
         let rd = match std::fs::read_dir(&dir) {
             Ok(r) => r,
-            Err(_) => {
+            Err(e) => {
                 skipped += 1;
+                note(&ds, classify_io(&e));
                 continue;
             }
         };
         for ent in rd.flatten() {
-            let Ok(md) = std::fs::symlink_metadata(ent.path()) else {
-                continue;
+            let md = match std::fs::symlink_metadata(ent.path()) {
+                Ok(m) => m,
+                Err(e) => {
+                    skipped += 1;
+                    note(&ent.path().to_string_lossy(), classify_io(&e));
+                    continue;
+                }
             };
             if is_reparse(&md) {
                 skipped += 1;
+                note(
+                    &ent.path().to_string_lossy(),
+                    "link_or_reparse_point_not_followed".into(),
+                );
                 continue;
             }
             if md.is_dir() {
@@ -146,6 +165,7 @@ pub fn scan(guard: &PathGuard, root: &str, filter: &Filter) -> NovaResult<ScanRe
         root: root_p.to_string_lossy().to_string(),
         files: out,
         skipped_reparse_or_denied: skipped,
+        skipped_paths,
         truncated,
     })
 }
@@ -658,7 +678,7 @@ pub enum MoveOutcome {
     Skipped(String),
 }
 
-fn classify_io(e: &std::io::Error) -> String {
+pub(crate) fn classify_io(e: &std::io::Error) -> String {
     match e.raw_os_error() {
         Some(32) | Some(33) => "locked_by_another_process".into(),
         Some(5) => "access_denied".into(),

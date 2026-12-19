@@ -819,6 +819,23 @@ fn storage_agent_reports_classifies_pins_and_organizes_desktop_via_one_approval(
     );
     assert!(o.ok, "{:?}", o.result);
     assert_eq!(o.result["reports"][0]["total_files"], 6);
+    assert_eq!(o.result["mode"], "selective");
+    // full scan discovers volumes dynamically (nothing hard-coded) and reports every one of them
+    let l = core.tool_execute("list_storage_locations", &json!({}));
+    assert!(
+        l.ok && !l.result["volumes"].as_array().unwrap().is_empty(),
+        "{:?}",
+        l.result
+    );
+    let full = core.storage_report_capped(&[], false, 200).unwrap();
+    assert_eq!(full["mode"], "full_accessible_storage");
+    let seen = full["reports"].as_array().unwrap().len()
+        + full["unreadable_volumes"].as_array().unwrap().len();
+    assert_eq!(
+        seen,
+        l.result["volumes"].as_array().unwrap().len(),
+        "no volume may be silently omitted"
+    );
     // pin + usage evidence through NOVA
     assert!(
         core.tool_execute("pin_path", &json!({"path": format!("{root}/keep.pdf")}))
