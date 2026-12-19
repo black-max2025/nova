@@ -284,7 +284,7 @@ def build_xrefs(path, guard_targets, attr):
             continue  # unwind tables list every function and say nothing about reachability
         data = sec.get_data()
         for i in range(0, len(data) - 7, 4):
-            for v in (struct.unpack_from("<Q", data, i)[0], ib + struct.unpack_from("<I", data, i)[0]):
+            for v in ((struct.unpack_from("<Q", data, i)[0],) if i % 8 == 0 else ()) + (ib + struct.unpack_from("<I", data, i)[0],):
                 ptr_targets.add(v)  # absolute pointers and 32-bit RVA tables (any 4-byte alignment)
                 ptr_where.setdefault(v, ib + sec.VirtualAddress + i)
     return {"refs": refs, "guard_first": guard_first, "ranges": spans, "reloc": ptr_targets, "ptr_where": ptr_where, "writes": writes, "fn_of": fn_of, "pe": pe, "ib": ib}
@@ -300,14 +300,29 @@ def range_of(ranges, addr, fn_of=None):
 
 
 def prove_group(group_ranges, xr, attr):
-    """R1: every external reference is from a function that loaded an ISA global earlier (guarded dispatcher).
-    R2: no external code or data reference at all (statically unreachable; unwind tables excluded).
-    Data references located in the SAME object (internal jump tables) are internal."""
+    """R2 (object-level): NOTHING outside the CRT object references ANY function of it (code refs, data pointers to a function
+    entry; unwind tables excluded) -> the whole object is statically unreachable.
+    R1: otherwise every reference into the flagged functions from outside the flagged group must come from a function that
+    loaded an ISA global earlier (guarded dispatcher). Data pointers to a flagged function entry from other objects fail."""
     ev, ok, external = [], True, 0
     gset = set(group_ranges)
-    objs = set()
-    if attr:
-        objs = {attr.lookup(gs)[0] for gs, _ in gset}
+    objs = {attr.lookup(gs)[0] for gs, _ in gset} if attr else set()
+    # ---- R2 over the whole object(s)
+    if attr and objs:
+        reach = []
+        for tgt, srcs in xr["refs"].items():
+            if attr.lookup(tgt)[0] in objs:
+                reach += [(sr, tgt) for sr in srcs if attr.lookup(sr)[0] not in objs]
+        span_starts = {sp[0] for sp in xr["ranges"] if attr.lookup(sp[0])[0] in objs}
+        for t in xr["reloc"]:
+            if t in span_starts:
+                where = xr.get("ptr_where", {}).get(t)
+                if where is None or attr.lookup(where)[0] not in objs:
+                    reach.append((where or 0, t))
+        if not reach:
+            return True, ["    no code reference and no data pointer from outside this object to any of its functions: statically unreachable"]
+        ev.append(f"    object is referenced from outside ({len(reach)} refs, e.g. {reach[0][0]:#x} -> {reach[0][1]:#x}); checking guards")
+    # ---- R1 on the flagged functions
     for (gs, ge) in sorted(gset):
         for tgt, srcs in xr["refs"].items():
             if not (gs <= tgt < ge):
@@ -315,9 +330,7 @@ def prove_group(group_ranges, xr, attr):
             for src in srcs:
                 sr = range_of(xr["ranges"], src, xr.get("fn_of"))
                 if sr is not None and sr in gset:
-                    continue  # internal to the flagged group
-                if attr and attr.lookup(src)[0] in objs:
-                    continue  # another routine of the same CRT object (e.g. MoveAbove128 inside the memcpy variant object)
+                    continue
                 external += 1
                 gf = xr["guard_first"].get(sr[0]) if sr else None
                 name = attr.lookup(src) if attr else ("?", "?")
@@ -326,17 +339,14 @@ def prove_group(group_ranges, xr, attr):
                 else:
                     ok = False
                     ev.append(f"    ref {src:#x} -> {tgt:#x} from {name[0]}::{name[1]} NOT GUARDED")
-        for t in [t for t in xr["reloc"] if gs <= t < ge]:
-            where = xr.get("ptr_where", {}).get(t)
+        if gs in xr["reloc"]:
+            where = xr.get("ptr_where", {}).get(gs)
             wobj = attr.lookup(where)[0] if (attr and where) else None
-            if wobj in objs:
-                continue  # table inside the same object (e.g. the variant's own jump table)
-            external += 1
-            ok = False
-            ev.append(f"    data pointer/RVA entry to {t:#x} at {where and hex(where)} ({wobj}): NOT PROVEN")
-    if ok and external == 0:
-        ev.append("    no code reference and no data pointer from outside this object: statically unreachable")
-    return ok, ev
+            if wobj not in objs:
+                external += 1
+                ok = False
+                ev.append(f"    data pointer/RVA entry to function {gs:#x} at {where and hex(where)} ({wobj}): NOT PROVEN")
+    return (ok and external > 0), ev
 
 
 def guard_global_proof(xr, attr, md, span, first_bad):
@@ -446,8 +456,25 @@ def dispatch_selftest(md):
     cases = [
         ("variant reached only through guarded dispatcher", run([(0x1000, disp_guarded), (0x1100, variant)], (0x1100, 0x1107)), True),
         ("variant also reached from an unguarded caller", run([(0x1000, disp_guarded), (0x1100, variant), (0x1200, disp_plain)], (0x1100, 0x1107)), False),
-        ("variant with no reference anywhere (statically unreachable)", run([(0x1100, variant)], (0x1100, 0x1107)), True),
+        ("variant with no reference anywhere (no map: object-level proof unavailable)", run([(0x1100, variant)], (0x1100, 0x1107)), False),
         ("unreferenced in code but a data pointer targets it", run([(0x1100, variant)], (0x1100, 0x1107), {0x1100}), False),
+    ]
+    # object-level proof with a linker map: entry(0x1000)->variant(0x1100) both in libx:dead.obj
+    at = Attributor([(0x1000, "entry", "libx:dead.obj"), (0x1100, "variant", "libx:dead.obj"), (0x1200, "other", "main.obj")])
+    jmp_variant = bytes.fromhex("e9fb000000" + "c3")   # @0x1000: jmp 0x1100
+    call_entry = bytes.fromhex("e8fbfdffff" + "c3")      # @0x1200: call 0x1000
+
+    def run_obj(parts, reloc=frozenset()):
+        refs, gf = {}, {}
+        rg = [(b, b + len(c)) for b, c in parts]
+        for base, code in parts:
+            xref_bytes(code, base, md, gt, refs, gf, lambda a, rg=tuple(rg): next((r for r in rg if r[0] <= a < r[1]), None))
+        xr = {"refs": refs, "guard_first": gf, "ranges": rg, "reloc": reloc, "ptr_where": {},
+              "fn_of": lambda a: next((r for r in rg if r[0] <= a < r[1]), None)}
+        return prove_group({(0x1100, 0x1107)}, xr, at)[0]
+    cases += [
+        ("object-level: whole object unreferenced from outside", run_obj([(0x1000, jmp_variant), (0x1100, variant)]), True),
+        ("object-level: another object calls the object's entry", run_obj([(0x1000, jmp_variant), (0x1100, variant), (0x1200, call_entry)]), False),
     ]
     ok = True
     for name, got, want in cases:
