@@ -61,6 +61,7 @@ fn high_risk_approval_cannot_be_resolved_from_ui_and_replay_is_refused() {
 fn wrong_nonce_and_denied_approvals_fail() {
     let d = tempfile::tempdir().unwrap();
     let c = core(d.path());
+    c.settings_set("internet.enabled", json!(true)).unwrap();
     let ap = c.research_request("rust language").unwrap();
     assert!(!ap.risk_high);
     assert!(c
@@ -76,6 +77,7 @@ fn wrong_nonce_and_denied_approvals_fail() {
 fn research_approval_is_bound_to_the_query() {
     let d = tempfile::tempdir().unwrap();
     let c = core(d.path());
+    c.settings_set("internet.enabled", json!(true)).unwrap();
     let ap = c.research_request("weather in cairo").unwrap();
     c.approval_resolve(&ap.id, &ap.nonce, true, false).unwrap();
     // different query than approved -> refused before any network access
