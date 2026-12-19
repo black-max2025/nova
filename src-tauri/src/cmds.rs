@@ -51,7 +51,14 @@ pub async fn tool_approval_apply(app: AppHandle, state: State<'_, App>, id: Stri
         if ok { Ok(()) } else { Err(ne(ErrorCode::E_PERM_DENIED, "approval.denied")) }
     })
     .await?;
-    blocking(move || c.approval_apply(&id)).await
+    blocking(move || {
+        let r = c.approval_apply(&id)?;
+        if let Some(op) = r["op_id"].as_str() {
+            c.job_spawn(op.to_string()); // runs in the background; survives UI/RPC timeouts, resumes after restart
+        }
+        Ok(r)
+    })
+    .await
 }
 
 fn safe_name(n: &str) -> R<&str> {
@@ -384,4 +391,22 @@ pub async fn notify_test() -> R<crate::bg::BgStatus> {
 #[tauri::command]
 pub fn reminder_snooze(state: State<App>, id: i64, minutes: i64) -> R<i64> {
     state.core.reminder_snooze(id, minutes, nova_core::Core::now_unix())
+}
+
+#[tauri::command]
+pub fn job_status(state: State<App>, op_id: String) -> R<serde_json::Value> {
+    state.core.job_status(&op_id)
+}
+#[tauri::command]
+pub fn job_list(state: State<App>) -> R<Vec<serde_json::Value>> {
+    state.core.job_list()
+}
+#[tauri::command]
+pub fn job_cancel(state: State<App>, op_id: String) -> R<()> {
+    state.core.job_cancel(&op_id)
+}
+#[tauri::command]
+pub async fn job_undo(state: State<'_, App>, op_id: String) -> R<serde_json::Value> {
+    let c = state.core.clone();
+    blocking(move || c.job_undo(&op_id)).await
 }

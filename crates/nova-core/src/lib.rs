@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod features;
+pub mod jobs;
 pub mod settings;
 pub mod timeparse;
 pub mod tools;

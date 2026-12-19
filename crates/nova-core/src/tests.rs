@@ -727,3 +727,69 @@ fn settings_are_validated_and_really_change_behavior() {
         .iter()
         .any(|e| e["tool"] == "settings.set"));
 }
+
+#[test]
+fn durable_job_resumes_after_restart_skips_with_reasons_and_undoes() {
+    let d = tempfile::tempdir().unwrap();
+    let work = d.path().join("proj");
+    std::fs::create_dir_all(&work).unwrap();
+    for i in 0..120 {
+        std::fs::write(work.join(format!("f{i}.txt")), format!("x{i}")).unwrap();
+    }
+    std::fs::write(work.join("blocked.txt"), "b").unwrap();
+    let data = d.path().join("data");
+    let core = Core::open(&data).unwrap();
+    core.fs_root_add(&work, true).unwrap();
+    let root = core.fs_roots()[0].path.clone();
+    let o = core.tool_execute(
+        "propose_organization",
+        &json!({"root": root, "dest": format!("{root}/sorted"), "by": "extension"}),
+    );
+    let ap = o.approval.unwrap();
+    // ONE approval for all 121 files
+    core.approval_resolve(&ap.id, &ap.nonce, true, true)
+        .unwrap();
+    // the target of one file appears after planning (a clash that must be skipped, not fatal)
+    let plan = core.approval_args(&ap.id).unwrap();
+    let ops: Vec<nova_files::MoveOp> = serde_json::from_value(plan["ops"].clone()).unwrap();
+    let clash = ops
+        .iter()
+        .find(|o| o.from.ends_with("blocked.txt"))
+        .unwrap()
+        .clone();
+    std::fs::create_dir_all(std::path::Path::new(&clash.to).parent().unwrap()).unwrap();
+    std::fs::write(&clash.to, "someone else").unwrap();
+    let r = core.approval_apply(&ap.id).unwrap();
+    let op = r["op_id"].as_str().unwrap().to_string();
+    assert_eq!(r["total"], 121);
+    assert!(
+        core.approval_apply(&ap.id).is_err(),
+        "approval is single use"
+    );
+    // simulate a crash after 40 items were checkpointed (files moved + recorded), then restart
+    for it in ops.iter().take(40) {
+        if it.from.ends_with("blocked.txt") {
+            continue;
+        }
+        std::fs::create_dir_all(std::path::Path::new(&it.to).parent().unwrap()).unwrap();
+        std::fs::rename(&it.from, &it.to).unwrap();
+    }
+    // one item was moved but its checkpoint was lost: must be recognised as already done
+    drop(core);
+    let core = Core::open(&data).unwrap();
+    core.fs_root_add(&work, true).unwrap();
+    let s = core.job_run(&op).unwrap();
+    assert_eq!(s["state"], "done");
+    assert_eq!(s["counts"]["done"], 120, "{s}");
+    assert_eq!(s["counts"]["skipped"], 1);
+    assert_eq!(s["skipped_sample"][0]["reason"], "target_exists");
+    assert!(work.join("blocked.txt").exists(), "skipped file untouched");
+    // running again changes nothing (idempotent)
+    assert_eq!(core.job_run(&op).unwrap()["counts"]["done"], 120);
+    // undo journal restores the originals without overwriting anything
+    let u = core.job_undo(&op).unwrap();
+    assert_eq!(u["restored"], 120);
+    assert!(work.join("f7.txt").exists() && work.join("f119.txt").exists());
+    // the model can read progress through the tool
+    assert!(core.tool_execute("job_status", &json!({"op_id": op})).ok);
+}

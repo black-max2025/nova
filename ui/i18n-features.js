@@ -1,5 +1,6 @@
 "use strict";
 Object.assign(I18N.en, {
+  "job.progress": "{done}/{total} moved, {skipped} skipped ({state})", "job.undo": "Undo", "job.undone": "Restored {n} files.",
   "nav.settings": "Settings", "set.title": "Settings",
   "set.s.general": "Language & appearance", "set.s.engine": "Model & engine, context & RAM", "set.s.tools": "Tool permissions", "set.s.memory": "Memory & privacy",
   "set.s.reminders": "Reminders & notifications", "set.s.internet": "Internet & search", "set.s.audit": "Audit log", "set.s.device": "Device & performance",
@@ -37,6 +38,7 @@ Object.assign(I18N.en, {
   "err.E_PERM_DENIED": "Denied.", "err.E_APPROVAL_REQUIRED": "Approval is missing or does not match this action.", "err.E_APPROVAL_EXPIRED": "The approval expired. Try again.", "err.E_NET_BLOCKED": "The web request was blocked or failed."
 });
 Object.assign(I18N.ar, {
+  "job.progress": "{done}/{total} نُقل، {skipped} متخطّى ({state})", "job.undo": "تراجع", "job.undone": "أُعيد {n} ملفًا.",
   "nav.settings": "الإعدادات", "set.title": "الإعدادات",
   "set.s.general": "اللغة والمظهر", "set.s.engine": "النموذج والمحرك والسياق والذاكرة", "set.s.tools": "صلاحيات الأدوات", "set.s.memory": "الذاكرة والخصوصية",
   "set.s.reminders": "التذكيرات والإشعارات", "set.s.internet": "الإنترنت والبحث", "set.s.audit": "سجل التدقيق", "set.s.device": "الجهاز والأداء",

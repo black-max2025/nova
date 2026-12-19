@@ -646,3 +646,52 @@ fn recycle_one(_path: &str) -> NovaResult<()> {
 
 #[cfg(test)]
 mod tests;
+
+/// Result of moving ONE item of an approved batch. Never aborts the batch: the caller records the outcome.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MoveOutcome {
+    Moved,
+    /// Already in place (a previous run finished this item before a crash): idempotent success.
+    AlreadyDone,
+    Skipped(String),
+}
+
+fn classify_io(e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(32) | Some(33) => "locked_by_another_process".into(),
+        Some(5) => "access_denied".into(),
+        _ if e.kind() == std::io::ErrorKind::PermissionDenied => "access_denied".into(),
+        _ if e.kind() == std::io::ErrorKind::NotFound => "source_missing".into(),
+        _ => "io_error".into(),
+    }
+}
+
+/// Idempotent single move used by durable jobs. Guard checks still apply to both paths; nothing is overwritten.
+pub fn organize_apply_one(guard: &PathGuard, op: &MoveOp) -> MoveOutcome {
+    let from_exists = Path::new(&op.from).exists();
+    let to_exists = Path::new(&op.to).exists();
+    if !from_exists && to_exists {
+        return MoveOutcome::AlreadyDone;
+    }
+    if !from_exists {
+        return MoveOutcome::Skipped("source_missing".into());
+    }
+    if to_exists {
+        return MoveOutcome::Skipped("target_exists".into());
+    }
+    if guard.resolve(&op.from, true).is_err() || guard.resolve(&op.to, true).is_err() {
+        return MoveOutcome::Skipped("outside_granted_folders".into());
+    }
+    if guard.open_verified(&op.from, false, false).is_err() {
+        return MoveOutcome::Skipped("not_a_regular_file".into());
+    }
+    if let Some(p) = Path::new(&op.to).parent() {
+        if let Err(e) = std::fs::create_dir_all(p) {
+            return MoveOutcome::Skipped(classify_io(&e));
+        }
+    }
+    match std::fs::rename(&op.from, &op.to) {
+        Ok(()) => MoveOutcome::Moved,
+        Err(e) => MoveOutcome::Skipped(classify_io(&e)),
+    }
+}

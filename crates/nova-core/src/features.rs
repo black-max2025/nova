@@ -44,7 +44,7 @@ struct Pending {
 pub struct FeatureState {
     approvals: Mutex<ApprovalStore>,
     pending: Mutex<HashMap<String, Pending>>,
-    guard: Mutex<PathGuard>,
+    pub(crate) guard: Mutex<PathGuard>,
     roots: Mutex<Vec<(String, bool)>>,
     monitor: Mutex<SystemMonitor>,
     web: Web,
@@ -223,8 +223,11 @@ impl Core {
             "fs.organize" => {
                 let ops: Vec<MoveOp> = serde_json::from_value(args["ops"].clone())
                     .map_err(|_| e(ErrorCode::E_VALIDATION, "approval.bad_plan"))?;
-                let n = self.fs_organize_apply(id, &ops)?;
-                Ok(json!({"moved": n}))
+                // One approval covers the whole batch: it becomes a durable job (the shell starts it in the background).
+                let a = json!({"ops": serde_json::to_value(&ops).map_err(|_| e(ErrorCode::E_INTERNAL, "json"))?});
+                self.consume(id, "fs.organize", &a)?;
+                let op_id = self.job_create_organize(&ops)?;
+                Ok(json!({"op_id": op_id, "total": ops.len(), "background": true}))
             }
             "app.launch" => {
                 let app = args["id"]

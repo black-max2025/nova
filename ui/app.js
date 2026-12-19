@@ -194,6 +194,21 @@ function fill(b, m) {
   if (m.tokens_out) meta.push(m.tokens_out + " tok");
   if (meta.length) b.append(el("small", null, meta.join(" · ")));
 }
+// Background job progress (polls; the job itself runs in the app and survives restarts).
+function trackJob(box, opId) {
+  const line = el("div", "muted"), undo = el("button", "ghost", t("job.undo")); undo.hidden = true;
+  undo.onclick = async () => { undo.disabled = true; try { const u = await invoke("job_undo", { opId }); toast(t("job.undone", { n: u.restored })); } catch (e) { toast(errText(e), true); } undo.disabled = false; };
+  box.append(line, undo);
+  const tick = async () => {
+    try {
+      const s = await invoke("job_status", { opId });
+      const c = s.counts;
+      line.textContent = t("job.progress", { done: c.done, total: s.total, skipped: c.skipped, state: s.state }) + (s.skipped_sample.length ? " — " + s.skipped_sample.slice(0, 3).map((x) => x.reason).join(", ") : "");
+      if (s.state === "running") setTimeout(tick, 1000); else undo.hidden = c.done === 0;
+    } catch (e) { line.textContent = errText(e); }
+  };
+  tick();
+}
 function toolCard(card) {
   const b = el("div", "msg tool " + (card.ok ? "ok" : "bad"));
   const head = el("b", null, "🛠 " + card.name + (card.ok ? "" : " ✕"));
@@ -203,7 +218,8 @@ function toolCard(card) {
     const btn = el("button", "primary", t("tool.approve"));
     btn.onclick = async () => {
       btn.disabled = true;
-      try { const r = await invoke("tool_approval_apply", { id: card.approval.id, nonce: card.approval.nonce }); b.append(el("div", null, t("tool.done") + " " + JSON.stringify(r))); btn.remove(); }
+      try { const r = await invoke("tool_approval_apply", { id: card.approval.id, nonce: card.approval.nonce }); btn.remove();
+        if (r.op_id) trackJob(b, r.op_id); else b.append(el("div", null, t("tool.done") + " " + JSON.stringify(r))); }
       catch (e) { toast(errText(e), true); btn.disabled = false; }
     };
     b.append(el("div", null, card.approval.summary), btn);

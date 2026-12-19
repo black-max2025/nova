@@ -106,6 +106,8 @@ impl Core {
         let obj =
             |props: Value, req: &[&str]| json!({"type":"object","properties":props,"required":req});
         vec![
+            spec("job_status", "Progress of a background file operation (use the op_id returned after the user approved a plan): done/skipped counts and the exact reason each skipped file was not moved.",
+                obj(json!({"op_id":{"type":"string"}}), &["op_id"]), false),
             spec("system_overview", "Current CPU, RAM and disk usage of this PC.", obj(json!({}), &[]), false),
             spec("top_processes", "Processes using the most memory or CPU.",
                 obj(json!({"n":{"type":"integer"},"by":{"type":"string","enum":["memory","cpu"]}}), &[]), false),
@@ -344,6 +346,13 @@ impl Core {
                     Err(e) => ToolOutcome::from_err(e),
                 }
             }
+            "job_status" => match str_arg(a, "op_id") {
+                Some(id) => match self.job_status(id) {
+                    Ok(v) => ToolOutcome::ok(v),
+                    Err(x) => ToolOutcome::from_err(x),
+                },
+                None => ToolOutcome::err("op_id required"),
+            },
             "list_reminders" => match self.reminder_list() {
                 Err(e) => ToolOutcome::from_err(e),
                 Ok(l) => {
