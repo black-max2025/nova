@@ -232,7 +232,7 @@ def sweep(code, base, md):
         off = last if last > off else off + 1
 
 
-def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_of):
+def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_of, writes=None):
     """Collect (target -> [src]) for call/jmp/jcc immediates and rip-relative lea; first guard-global load per function."""
     for insn in sweep(code, base, md):
         m = insn.mnemonic
@@ -245,6 +245,9 @@ def xref_bytes(code, base, md, guard_targets, refs, guard_first, fn_of):
                 tgt = insn.address + insn.size + int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
         if tgt is not None:
             refs.setdefault(tgt, []).append(insn.address)
+        if writes is not None and insn.operands and insn.operands[0].type == X.X86_OP_MEM \
+                and insn.operands[0].mem.base == X.X86_REG_RIP and (insn.operands[0].access & 2) and m != "cmp" and m != "test":
+            writes.setdefault(insn.address + insn.size + insn.operands[0].mem.disp, []).append(insn.address)
         if guard_targets and "rip" in insn.op_str:
             mm = RIP_RE.search(insn.op_str)
             if mm:
@@ -268,20 +271,23 @@ def build_xrefs(path, guard_targets, attr):
         i = bisect.bisect_right(starts, addr) - 1
         return spans[i] if i >= 0 else None
 
-    refs, guard_first = {}, {}
+    refs, guard_first, writes = {}, {}, {}
     for sec in pe.sections:
         if sec.Characteristics & 0x20000000:
             n = min(sec.Misc_VirtualSize, sec.SizeOfRawData) or sec.Misc_VirtualSize
-            xref_bytes(pe.get_data(sec.VirtualAddress, n), ib + sec.VirtualAddress, md, guard_targets, refs, guard_first, fn_of)
+            xref_bytes(pe.get_data(sec.VirtualAddress, n), ib + sec.VirtualAddress, md, guard_targets, refs, guard_first, fn_of, writes)
     ptr_targets = set()
+    ptr_where = {}
     for sec in pe.sections:
-        if sec.Characteristics & 0x20000000:
-            continue
+        nm = sec.Name.rstrip(bytes(1)).decode(errors="replace")
+        if sec.Characteristics & 0x20000000 or nm in (".pdata", ".xdata"):
+            continue  # unwind tables list every function and say nothing about reachability
         data = sec.get_data()
         for i in range(0, len(data) - 7, 4):
-            ptr_targets.add(struct.unpack_from("<Q", data, i)[0])      # absolute pointers (any alignment of 4)
-            ptr_targets.add(ib + struct.unpack_from("<I", data, i)[0])  # 32-bit RVA tables
-    return {"refs": refs, "guard_first": guard_first, "ranges": spans, "reloc": ptr_targets, "fn_of": fn_of, "pe": pe, "ib": ib}
+            for v in (struct.unpack_from("<Q", data, i)[0], ib + struct.unpack_from("<I", data, i)[0]):
+                ptr_targets.add(v)  # absolute pointers and 32-bit RVA tables (any 4-byte alignment)
+                ptr_where.setdefault(v, ib + sec.VirtualAddress + i)
+    return {"refs": refs, "guard_first": guard_first, "ranges": spans, "reloc": ptr_targets, "ptr_where": ptr_where, "writes": writes, "fn_of": fn_of, "pe": pe, "ib": ib}
 
 
 def range_of(ranges, addr, fn_of=None):
@@ -294,9 +300,14 @@ def range_of(ranges, addr, fn_of=None):
 
 
 def prove_group(group_ranges, xr, attr):
-    """group_ranges: set of (start,end) ranges of flagged functions of one CRT object. Returns (proven, evidence lines)."""
+    """R1: every external reference is from a function that loaded an ISA global earlier (guarded dispatcher).
+    R2: no external code or data reference at all (statically unreachable; unwind tables excluded).
+    Data references located in the SAME object (internal jump tables) are internal."""
     ev, ok, external = [], True, 0
     gset = set(group_ranges)
+    objs = set()
+    if attr:
+        objs = {attr.lookup(gs)[0] for gs, _ in gset}
     for (gs, ge) in sorted(gset):
         for tgt, srcs in xr["refs"].items():
             if not (gs <= tgt < ge):
@@ -313,14 +324,58 @@ def prove_group(group_ranges, xr, attr):
                 else:
                     ok = False
                     ev.append(f"    ref {src:#x} -> {tgt:#x} from {name[0]}::{name[1]} NOT GUARDED")
-        hits = [t for t in xr["reloc"] if gs <= t < ge]
-        if hits:
+        for t in [t for t in xr["reloc"] if gs <= t < ge]:
+            where = xr.get("ptr_where", {}).get(t)
+            wobj = attr.lookup(where)[0] if (attr and where) else None
+            if wobj in objs:
+                continue  # table inside the same object (e.g. the variant's own jump table)
+            external += 1
             ok = False
-            ev.append(f"    data pointer/RVA table entry to {hits[0]:#x} (function {gs:#x}): reachable via a table, NOT PROVEN")
-    if external == 0:
-        ok = False
-        ev.append("    no direct external reference found: NOT PROVEN")
+            ev.append(f"    data pointer/RVA entry to {t:#x} at {where and hex(where)} ({wobj}): NOT PROVEN")
+    if ok and external == 0:
+        ev.append("    no code reference and no data pointer from outside this object: statically unreachable")
     return ok, ev
+
+
+def guard_global_proof(xr, attr, md, span, first_bad):
+    """R3: function opens with `cmp/test [rip+G]` + je/jz that skips over the flagged instruction, and G is only ever
+    written by functions that loaded an ISA global first (or is never written and starts as 0)."""
+    pe, ib = xr["pe"], xr["ib"]
+    st, en = span
+    code = pe.get_data(st - ib, min(en - st, 4096))
+    seq = []
+    for insn in md.disasm(code, st):
+        if insn.address >= first_bad:
+            break
+        seq.append(insn)
+    for i, insn in enumerate(seq):
+        if insn.mnemonic in ("cmp", "test") and "rip" in insn.op_str:
+            mm = RIP_RE.search(insn.op_str)
+            if not mm:
+                continue
+            g = insn.address + insn.size + int(mm.group(2), 16) * (1 if mm.group(1) == "+" else -1)
+            for j in seq[i + 1:i + 6]:
+                if j.mnemonic in ("je", "jz") and j.operands and j.operands[0].type == X.X86_OP_IMM and j.operands[0].imm > first_bad:
+                    writers = xr["writes"].get(g, [])
+                    gname = attr.lookup(g)[1]
+                    bad = []
+                    for w in writers:
+                        f = xr["fn_of"](w)
+                        gf = xr["guard_first"].get(f[0]) if f else None
+                        if not (gf and gf[0] < w):
+                            bad.append(w)
+                    if bad:
+                        return False, f"    guard global {gname} @ {g:#x} has writers not behind an ISA guard: {[hex(b) for b in bad[:3]]}"
+                    init = 0
+                    try:
+                        init = int.from_bytes(pe.get_data(g - ib, 1), "little")
+                    except Exception:
+                        pass
+                    if not writers and init != 0:
+                        return False, f"    guard global {gname} never written and initial value non-zero"
+                    return True, (f"    guard global {gname} @ {g:#x} checked at {insn.address:#x}, `{j.mnemonic}` @ {j.address:#x} skips {first_bad:#x}; "
+                                  f"{len(writers)} writer(s) all behind an ISA-global guard")
+    return False, "    no leading `cmp/test [global]; je` guard found"
 
 
 def md_for_dump():
@@ -379,17 +434,18 @@ def dispatch_selftest(md):
     disp_guarded = bytes.fromhex("833df90f000005" + "e9f4000000" + "c3")  # cmp [isa],5 ; jmp 0x1100 ; ret   @0x1000
     variant = bytes.fromhex("62f27d487ac0" + "c3")                         # vpbroadcastb zmm0,eax ; ret   @0x1100
     disp_plain = bytes.fromhex("e9fbfeffff" + "c3")                         # jmp 0x1100 (no guard)        @0x1200
-    def run(parts, grp):
+    def run(parts, grp, reloc=frozenset()):
         refs, gf = {}, {}
         rg = []
         for base, code in parts:
             rg.append((base, base + len(code)))
             xref_bytes(code, base, md, gt, refs, gf, lambda a, rg=tuple(rg): next((r for r in rg if r[0] <= a < r[1]), None))
-        return prove_group({grp}, {"refs": refs, "guard_first": gf, "ranges": rg, "reloc": set()}, None)[0]
+        return prove_group({grp}, {"refs": refs, "guard_first": gf, "ranges": rg, "reloc": reloc}, None)[0]
     cases = [
         ("variant reached only through guarded dispatcher", run([(0x1000, disp_guarded), (0x1100, variant)], (0x1100, 0x1107)), True),
         ("variant also reached from an unguarded caller", run([(0x1000, disp_guarded), (0x1100, variant), (0x1200, disp_plain)], (0x1100, 0x1107)), False),
-        ("variant with no direct reference", run([(0x1100, variant)], (0x1100, 0x1107)), False),
+        ("variant with no reference anywhere (statically unreachable)", run([(0x1100, variant)], (0x1100, 0x1107)), True),
+        ("unreferenced in code but a data pointer targets it", run([(0x1100, variant)], (0x1100, 0x1107), {0x1100}), False),
     ]
     ok = True
     for name, got, want in cases:
@@ -532,6 +588,13 @@ def main():
                     print(f"  [DISPATCH-UNPROVEN] {obj}: a flagged address is outside any function range")
                     continue
                 okp, ev = prove_group(grp, xr, attr)
+                if not okp:
+                    md3 = md_for_dump()
+                    r3 = []
+                    for sym, cnt, addr in items:
+                        r3.append(guard_global_proof(xr, attr, md3, xr["fn_of"](addr), addr))
+                    ev = ev + [m for _, m in r3]
+                    okp = all(x for x, _ in r3)
                 n = sum(cnt for _, cnt, _ in items)
                 print(f"  [{'DISPATCH-PROVEN' if okp else 'DISPATCH-UNPROVEN'}] {obj}: {len(items)} functions, {n} findings")
                 print("\n".join(ev[:12]))
