@@ -48,6 +48,31 @@ pub enum EngineState {
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
+    /// Assistant turn that requested tools (OpenAI format), kept so the template can render the follow-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Value>,
+    /// For role "tool": which call this result answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+}
+
+impl ChatMessage {
+    pub fn new(role: &str, content: impl Into<String>) -> Self {
+        ChatMessage {
+            role: role.into(),
+            content: content.into(),
+            tool_calls: None,
+            tool_call_id: None,
+        }
+    }
+}
+
+/// One tool invocation requested by the model (arguments are the raw JSON text the model produced).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -57,6 +82,8 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     /// `Some(true/false)` forces thinking on/off via `chat_template_kwargs.enable_thinking`.
     pub enable_thinking: Option<bool>,
+    /// OpenAI-style `tools` array. Requires the engine to run with `--jinja`.
+    pub tools: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -70,6 +97,8 @@ pub struct GenStats {
 pub enum ChatEvent {
     Token(String),
     Reasoning(String),
+    /// Complete tool calls (assembled from streamed fragments) — emitted once, just before `Done`.
+    ToolCalls(Vec<ToolCall>),
     Done(GenStats),
     Cancelled,
 }
@@ -144,6 +173,8 @@ pub fn launch_args(cfg: &EngineConfig, port: u16) -> Vec<String> {
         a.push(v);
     }
     a.push("--no-webui".into());
+    // Required for OpenAI-style tool calling with the model's own chat template (confirmed in CI `--help` capture).
+    a.push("--jinja".into());
     a
 }
 
@@ -294,6 +325,15 @@ impl Engine {
         if let Some(th) = req.enable_thinking {
             body["chat_template_kwargs"] = json!({"enable_thinking": th});
         }
+        if let Some(t) = req
+            .tools
+            .as_ref()
+            .filter(|t| t.as_array().is_some_and(|a| !a.is_empty()))
+        {
+            body["tools"] = t.clone();
+            body["tool_choice"] = json!("auto");
+            body["parallel_tool_calls"] = json!(false);
+        }
         let agent = ureq::AgentBuilder::new()
             .timeout_read(Duration::from_millis(200))
             .timeout_connect(Duration::from_secs(5))
@@ -318,6 +358,7 @@ impl Engine {
         let mut buf = [0u8; 4096];
         let mut pending: Vec<u8> = Vec::new();
         let mut stats = GenStats::default();
+        let mut tool_acc: Vec<ToolCall> = Vec::new();
         loop {
             if cancel.load(Ordering::Relaxed) {
                 drop(reader);
@@ -346,14 +387,21 @@ impl Engine {
                 };
                 let data = data.trim();
                 if data == "[DONE]" {
+                    if !tool_acc.is_empty() {
+                        on_event(ChatEvent::ToolCalls(std::mem::take(&mut tool_acc)));
+                    }
                     on_event(ChatEvent::Done(stats.clone()));
                     return Ok(stats);
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else {
                     continue;
                 };
+                collect_tool_deltas(&v, &mut tool_acc);
                 parse_chunk(&v, &mut stats, &mut on_event);
             }
+        }
+        if !tool_acc.is_empty() {
+            on_event(ChatEvent::ToolCalls(std::mem::take(&mut tool_acc)));
         }
         on_event(ChatEvent::Done(stats.clone()));
         Ok(stats)
@@ -368,6 +416,45 @@ impl Engine {
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Assemble streamed `delta.tool_calls` fragments (indexed; name/id arrive first, arguments in pieces).
+pub fn collect_tool_deltas(v: &Value, acc: &mut Vec<ToolCall>) {
+    let Some(arr) = v
+        .pointer("/choices/0/delta/tool_calls")
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for t in arr {
+        let idx = t.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+        while acc.len() <= idx {
+            acc.push(ToolCall {
+                id: String::new(),
+                name: String::new(),
+                arguments: String::new(),
+            });
+        }
+        let c = &mut acc[idx];
+        if let Some(id) = t.get("id").and_then(Value::as_str) {
+            if !id.is_empty() {
+                c.id = id.to_string();
+            }
+        }
+        if let Some(f) = t.get("function") {
+            if let Some(n) = f.get("name").and_then(Value::as_str) {
+                c.name.push_str(n);
+            }
+            if let Some(a) = f.get("arguments").and_then(Value::as_str) {
+                c.arguments.push_str(a);
+            }
+        }
+    }
+    for (i, c) in acc.iter_mut().enumerate() {
+        if c.id.is_empty() {
+            c.id = format!("call_{i}");
         }
     }
 }
@@ -440,11 +527,27 @@ mod tests {
         };
         let a = launch_args(&cfg, 8123);
         let joined = a.join(" ");
-        assert_eq!(joined, "-m m.gguf -c 2048 -t 4 -b 256 -ub 128 --host 127.0.0.1 --port 8123 --parallel 1 --no-webui");
+        assert_eq!(joined, "-m m.gguf -c 2048 -t 4 -b 256 -ub 128 --host 127.0.0.1 --port 8123 --parallel 1 --no-webui --jinja");
         // removed/unknown flags that broke b13326 must never come back, and mmap must not be disabled or mlock forced
         for bad in ["--mmap", "--no-mmap", "--mlock", "-march"] {
             assert!(!a.iter().any(|x| x == bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn tool_call_fragments_are_assembled() {
+        let mut acc = vec![];
+        for v in [
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"reminder_create","arguments":""}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"text\":\"tea\","}}]}}]}),
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"when\":\"in 5 minutes\"}"}}]}}]}),
+        ] {
+            collect_tool_deltas(&v, &mut acc);
+        }
+        assert_eq!(acc.len(), 1);
+        assert_eq!(acc[0].name, "reminder_create");
+        let a: Value = serde_json::from_str(&acc[0].arguments).unwrap();
+        assert_eq!(a["when"], "in 5 minutes");
     }
 
     #[test]

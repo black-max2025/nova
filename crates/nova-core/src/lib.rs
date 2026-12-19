@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod features;
+pub mod timeparse;
+pub mod tools;
 
 pub const ENGINE_EXE: &str = if cfg!(windows) {
     "llama-server.exe"
@@ -91,6 +93,13 @@ pub enum UiChatEvent {
         message_id: i64,
         code: ErrorCode,
         message_key: String,
+    },
+    /// A real tool ran (or created an approval request). Shown to the user as a card.
+    Tool {
+        name: String,
+        ok: bool,
+        result: serde_json::Value,
+        approval: Option<features::ApprovalView>,
     },
 }
 
@@ -750,10 +759,7 @@ impl Core {
                     matches!(m.role.as_str(), "user" | "assistant" | "system")
                         && !(m.role == "assistant" && m.content.is_empty())
                 })
-                .map(|m| ChatMessage {
-                    role: m.role,
-                    content: m.content,
-                })
+                .map(|m| ChatMessage::new(&m.role, m.content))
                 .collect();
             let aid =
                 db.msg_append(conv_id, "assistant", "", Some(mode_s), Some(model_id), true)?;
@@ -769,105 +775,185 @@ impl Core {
             }
         }
         if let Some(note) = self.memory_context(text) {
-            messages.insert(
-                0,
-                ChatMessage {
-                    role: "system".into(),
-                    content: note,
-                },
-            );
+            messages.insert(0, ChatMessage::new("system", note));
         }
-        let req = ChatRequest {
-            messages,
-            temperature: None,
-            max_tokens: Some(max_out),
-            enable_thinking: match mode {
-                ThinkMode::Normal => Some(false),
-                ThinkMode::Thinking => Some(true),
-                ThinkMode::Automatic => None,
-            },
+        let tools = if self
+            .db
+            .lock()
+            .unwrap()
+            .setting_get("tools.enabled")
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+        {
+            Some(self.tools_json()).filter(|t| t.as_array().is_some_and(|a| !a.is_empty()))
+        } else {
+            None
         };
-        let (mut content, mut reasoning) = (String::new(), String::new());
-        let mut cancelled = false;
-        let mut since_ckpt = 0usize;
-        let result = {
-            let guard = self.loaded.lock().unwrap();
-            let l = guard.as_ref().ok_or_else(|| {
-                NovaError::new(ErrorCode::E_ENGINE_UNAVAILABLE, "chat.no_model_loaded")
-            });
-            match l {
-                Err(e) => Err(e),
-                Ok(l) => l.engine.chat_stream(&req, &self.cancel, |ev| match ev {
-                    ChatEvent::Token(t) => {
-                        content.push_str(&t);
-                        since_ckpt += 1;
-                        if since_ckpt >= 32 {
-                            since_ckpt = 0;
-                            let _ = self.db.lock().unwrap().msg_update(
-                                aid,
-                                &content,
-                                Some(&reasoning)
-                                    .filter(|r| !r.is_empty())
-                                    .map(|s| s.as_str()),
-                                true,
-                                MsgStats::default(),
-                            );
+        if tools.is_some() {
+            messages.insert(0, ChatMessage::new("system", self.tool_system_prompt()));
+        }
+        let enable_thinking = match mode {
+            ThinkMode::Normal => Some(false),
+            ThinkMode::Thinking => Some(true),
+            ThinkMode::Automatic => None,
+        };
+        const MAX_TOOL_ROUNDS: usize = 5;
+        let mut aid = aid;
+        let mut round = 0usize;
+        loop {
+            let req = ChatRequest {
+                messages: messages.clone(),
+                temperature: None,
+                max_tokens: Some(max_out),
+                enable_thinking,
+                tools: if round < MAX_TOOL_ROUNDS {
+                    tools.clone()
+                } else {
+                    None
+                },
+            };
+            let (mut content, mut reasoning) = (String::new(), String::new());
+            let mut calls: Vec<nova_engine::ToolCall> = Vec::new();
+            let mut cancelled = false;
+            let mut since_ckpt = 0usize;
+            let result = {
+                let guard = self.loaded.lock().unwrap();
+                let l = guard.as_ref().ok_or_else(|| {
+                    NovaError::new(ErrorCode::E_ENGINE_UNAVAILABLE, "chat.no_model_loaded")
+                });
+                match l {
+                    Err(e) => Err(e),
+                    Ok(l) => l.engine.chat_stream(&req, &self.cancel, |ev| match ev {
+                        ChatEvent::Token(t) => {
+                            content.push_str(&t);
+                            since_ckpt += 1;
+                            if since_ckpt >= 32 {
+                                since_ckpt = 0;
+                                let _ = self.db.lock().unwrap().msg_update(
+                                    aid,
+                                    &content,
+                                    Some(&reasoning)
+                                        .filter(|r| !r.is_empty())
+                                        .map(|s| s.as_str()),
+                                    true,
+                                    MsgStats::default(),
+                                );
+                            }
+                            emit(UiChatEvent::Token { text: t });
                         }
-                        emit(UiChatEvent::Token { text: t });
-                    }
-                    ChatEvent::Reasoning(t) => {
-                        reasoning.push_str(&t);
-                        emit(UiChatEvent::Reasoning { text: t });
-                    }
-                    ChatEvent::Cancelled => cancelled = true,
-                    ChatEvent::Done(_) => {}
-                }),
-            }
-        };
-        let rs = Some(reasoning.as_str()).filter(|r| !r.is_empty());
-        match result {
-            Ok(st) => {
-                let partial = cancelled;
-                if let Some(tps) = st.tokens_per_second.filter(|t| t.is_finite() && !partial) {
-                    let _ = self
-                        .db
-                        .lock()
-                        .unwrap()
-                        .setting_set(&format!("measured_tps.{model_id}"), &json!(tps));
+                        ChatEvent::Reasoning(t) => {
+                            reasoning.push_str(&t);
+                            emit(UiChatEvent::Reasoning { text: t });
+                        }
+                        ChatEvent::ToolCalls(c) => calls = c,
+                        ChatEvent::Cancelled => cancelled = true,
+                        ChatEvent::Done(_) => {}
+                    }),
                 }
-                self.db.lock().unwrap().msg_update(
-                    aid,
-                    &content,
-                    rs,
-                    partial,
-                    MsgStats {
-                        tokens_in: st.prompt_tokens.map(|v| v as i64),
-                        tokens_out: st.completion_tokens.map(|v| v as i64),
+            };
+            let rs = Some(reasoning.as_str()).filter(|r| !r.is_empty());
+            match result {
+                Ok(st) => {
+                    let partial = cancelled;
+                    self.db.lock().unwrap().msg_update(
+                        aid,
+                        &content,
+                        rs,
+                        partial,
+                        MsgStats {
+                            tokens_in: st.prompt_tokens.map(|v| v as i64),
+                            tokens_out: st.completion_tokens.map(|v| v as i64),
+                            tps: st.tokens_per_second,
+                        },
+                    )?;
+                    if !calls.is_empty() && !cancelled && round < MAX_TOOL_ROUNDS {
+                        // Real tool round: execute, persist visible tool cards, feed results back, ask the model again.
+                        emit(UiChatEvent::Finished {
+                            message_id: aid,
+                            partial: false,
+                            tokens_out: st.completion_tokens,
+                            tps: st.tokens_per_second,
+                        });
+                        let mut am = ChatMessage::new("assistant", content.clone());
+                        am.tool_calls = Some(serde_json::Value::Array(
+                            calls
+                                .iter()
+                                .map(|c| json!({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.arguments}}))
+                                .collect(),
+                        ));
+                        messages.push(am);
+                        for c in &calls {
+                            let out = match tools::parse_args(&c.arguments) {
+                                Ok(args) => self.tool_execute(&c.name, &args),
+                                Err(m) => tools::ToolOutcome::error_result(m),
+                            };
+                            let card = json!({"name": c.name, "arguments": c.arguments, "ok": out.ok, "result": out.result,
+                                              "approval": out.approval});
+                            let _ = self.db.lock().unwrap().msg_append(
+                                conv_id,
+                                "tool",
+                                &card.to_string(),
+                                Some(mode_s),
+                                Some(model_id),
+                                false,
+                            );
+                            emit(UiChatEvent::Tool {
+                                name: c.name.clone(),
+                                ok: out.ok,
+                                result: out.result.clone(),
+                                approval: out.approval.clone(),
+                            });
+                            let mut tm = ChatMessage::new("tool", out.for_model());
+                            tm.tool_call_id = Some(c.id.clone());
+                            messages.push(tm);
+                        }
+                        round += 1;
+                        if self.cancel.load(Ordering::Relaxed) {
+                            return Ok(aid);
+                        }
+                        aid = self.db.lock().unwrap().msg_append(
+                            conv_id,
+                            "assistant",
+                            "",
+                            Some(mode_s),
+                            Some(model_id),
+                            true,
+                        )?;
+                        emit(UiChatEvent::Started { message_id: aid });
+                        continue;
+                    }
+                    if let Some(tps) = st.tokens_per_second.filter(|t| t.is_finite() && !partial) {
+                        let _ = self
+                            .db
+                            .lock()
+                            .unwrap()
+                            .setting_set(&format!("measured_tps.{model_id}"), &json!(tps));
+                    }
+                    emit(UiChatEvent::Finished {
+                        message_id: aid,
+                        partial,
+                        tokens_out: st.completion_tokens,
                         tps: st.tokens_per_second,
-                    },
-                )?;
-                emit(UiChatEvent::Finished {
-                    message_id: aid,
-                    partial,
-                    tokens_out: st.completion_tokens,
-                    tps: st.tokens_per_second,
-                });
-                Ok(aid)
-            }
-            Err(e) => {
-                let _ = self.db.lock().unwrap().msg_update(
-                    aid,
-                    &content,
-                    rs,
-                    true,
-                    MsgStats::default(),
-                );
-                emit(UiChatEvent::Failed {
-                    message_id: aid,
-                    code: e.code,
-                    message_key: e.message_key.clone(),
-                });
-                Err(e)
+                    });
+                    return Ok(aid);
+                }
+                Err(e) => {
+                    let _ = self.db.lock().unwrap().msg_update(
+                        aid,
+                        &content,
+                        rs,
+                        true,
+                        MsgStats::default(),
+                    );
+                    emit(UiChatEvent::Failed {
+                        message_id: aid,
+                        code: e.code,
+                        message_key: e.message_key.clone(),
+                    });
+                    return Err(e);
+                }
             }
         }
     }

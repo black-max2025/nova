@@ -31,10 +31,7 @@ fn cfg(dir: &tempfile::TempDir) -> EngineConfig {
 
 fn user(text: &str) -> ChatRequest {
     ChatRequest {
-        messages: vec![ChatMessage {
-            role: "user".into(),
-            content: text.into(),
-        }],
+        messages: vec![ChatMessage::new("user", text)],
         ..Default::default()
     }
 }

@@ -33,6 +33,27 @@ fn native_decide(app: &AppHandle, core: &nova_core::Core, v: &ApprovalView) -> R
     }
 }
 
+/// Approve (native dialog, text rendered by Rust from the stored plan) and execute a plan created by a chat tool call.
+#[tauri::command]
+pub async fn tool_approval_apply(app: AppHandle, state: State<'_, App>, id: String, nonce: String) -> R<serde_json::Value> {
+    let c = state.core.clone();
+    let (tool, summary, _) = c.approval_info(&id)?;
+    let (c2, id2) = (c.clone(), id.clone());
+    blocking(move || {
+        let ok = app
+            .dialog()
+            .message(format!("{summary}\n\nAction: {tool}"))
+            .title("NOVA LOCAL AI - approval required")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom("Allow".into(), "Deny".into()))
+            .blocking_show();
+        c2.approval_resolve(&id2, &nonce, ok, true)?;
+        if ok { Ok(()) } else { Err(ne(ErrorCode::E_PERM_DENIED, "approval.denied")) }
+    })
+    .await?;
+    blocking(move || c.approval_apply(&id)).await
+}
+
 fn safe_name(n: &str) -> R<&str> {
     let n = n.trim();
     if n.is_empty() || n.len() > 100 || n.contains(['/', '\\', ':', '\0']) || n.starts_with('.') || n.ends_with('.') || n.ends_with(' ') {

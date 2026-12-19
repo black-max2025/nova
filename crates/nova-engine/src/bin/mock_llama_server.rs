@@ -145,6 +145,62 @@ fn handle(
                 write!(s, "data: {v}\r\n\r\n")?;
                 s.flush()
             };
+            // Test-fixture tool calling: with MOCK_TOOL_CALL={"name":..,"arguments":".."} the first turn asks for that tool
+            // (streamed in fragments like llama-server); once a tool result is in the history the mock echoes it back.
+            if let Ok(req) = serde_json::from_str::<serde_json::Value>(&body) {
+                let msgs = req["messages"].as_array().cloned().unwrap_or_default();
+                if let Some(last_tool) = msgs.iter().rev().find(|m| m["role"] == "tool") {
+                    if msgs.last().is_some_and(|m| m["role"] == "tool") {
+                        let echo = last_tool["content"].as_str().unwrap_or("");
+                        let text =
+                            serde_json::to_string(&format!("TOOL_RESULT_SEEN: {echo}")).unwrap();
+                        send(
+                            &mut s,
+                            &format!(r#"{{"choices":[{{"delta":{{"content":{text}}}}}]}}"#),
+                        )?;
+                        send(
+                            &mut s,
+                            r#"{"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":3},"timings":{"predicted_per_second":42.5}}"#,
+                        )?;
+                        send(&mut s, "[DONE]")?;
+                        completed.fetch_add(1, Ordering::SeqCst);
+                        return Ok(());
+                    }
+                }
+                if req.get("tools").is_some() {
+                    if let Ok(tc) = std::env::var("MOCK_TOOL_CALL") {
+                        if let Ok(tc) = serde_json::from_str::<serde_json::Value>(&tc) {
+                            let name = tc["name"].as_str().unwrap_or("");
+                            let args = tc["arguments"].as_str().unwrap_or("{}");
+                            let (a1, a2) = args.split_at(args.len() / 2);
+                            let frag = |v: serde_json::Value| {
+                                format!(r#"{{"choices":[{{"delta":{{"tool_calls":[{v}]}}}}]}}"#)
+                            };
+                            send(
+                                &mut s,
+                                &frag(
+                                    serde_json::json!({"index":0,"id":"call_1","type":"function","function":{"name":name,"arguments":""}}),
+                                ),
+                            )?;
+                            send(
+                                &mut s,
+                                &frag(serde_json::json!({"index":0,"function":{"arguments":a1}})),
+                            )?;
+                            send(
+                                &mut s,
+                                &frag(serde_json::json!({"index":0,"function":{"arguments":a2}})),
+                            )?;
+                            send(
+                                &mut s,
+                                r#"{"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2},"timings":{"predicted_per_second":42.5}}"#,
+                            )?;
+                            send(&mut s, "[DONE]")?;
+                            completed.fetch_add(1, Ordering::SeqCst);
+                            return Ok(());
+                        }
+                    }
+                }
+            }
             if body.contains("\"enable_thinking\":true") {
                 send(
                     &mut s,

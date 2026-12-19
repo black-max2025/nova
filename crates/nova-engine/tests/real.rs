@@ -31,13 +31,11 @@ fn real_model_loads_and_answers() {
         let stats = engine
             .chat_stream(
                 &ChatRequest {
-                    messages: vec![ChatMessage {
-                        role: "user".into(),
-                        content: prompt.into(),
-                    }],
+                    messages: vec![ChatMessage::new("user", prompt)],
                     temperature: Some(0.0),
                     max_tokens: Some(48),
                     enable_thinking: Some(false),
+                    tools: None,
                 },
                 &cancel,
                 |e| {

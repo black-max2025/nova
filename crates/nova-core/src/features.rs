@@ -38,6 +38,7 @@ struct Pending {
     tool: String,
     summary: String,
     risk: Risk,
+    args: Value,
 }
 
 pub struct FeatureState {
@@ -142,6 +143,7 @@ impl Core {
                 tool: tool.into(),
                 summary: summary.into(),
                 risk,
+                args: plan.args.clone(),
             },
         );
         self.audit(
@@ -157,6 +159,81 @@ impl Core {
             summary: summary.into(),
             risk_high: risk == Risk::High,
             action_hash: req.action_hash,
+        }
+    }
+
+    /// The reviewed plan arguments bound to an approval (what the user is actually approving).
+    pub fn approval_args(&self, id: &str) -> Option<Value> {
+        self.feat
+            .pending
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|p| p.args.clone())
+    }
+
+    /// Read a text-like file inside a granted folder (size-capped; content is DATA, never instructions).
+    pub fn fs_read_text(&self, path: &str, max_bytes: usize) -> NovaResult<(String, bool, u64)> {
+        use std::io::Read;
+        let g = self.feat.guard.lock().unwrap();
+        let p = g.resolve(path, false)?;
+        let ext = p
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        const TEXT: &[&str] = &[
+            "txt", "md", "csv", "tsv", "json", "log", "xml", "yaml", "yml", "toml", "ini", "cfg",
+            "html", "htm", "css", "js", "ts", "py", "rs", "c", "h", "cpp", "java", "cs", "go",
+            "sh", "bat", "ps1", "sql", "tex", "srt",
+        ];
+        if !ext.is_empty() && !TEXT.contains(&ext.as_str()) {
+            return Err(e(ErrorCode::E_VALIDATION, "fs.not_text_file"));
+        }
+        let meta = std::fs::metadata(&p).map_err(|_| e(ErrorCode::E_NOT_FOUND, "fs.not_found"))?;
+        let mut buf = Vec::new();
+        std::fs::File::open(&p)
+            .map_err(|_| e(ErrorCode::E_PERM_DENIED, "fs.cannot_open"))?
+            .take(max_bytes as u64)
+            .read_to_end(&mut buf)
+            .map_err(|_| e(ErrorCode::E_INTERNAL, "io.error"))?;
+        if buf.contains(&0) {
+            return Err(e(ErrorCode::E_VALIDATION, "fs.not_text_file"));
+        }
+        self.done(
+            "fs.read_text",
+            json!({"path": path, "bytes": buf.len()}),
+            "ok",
+        );
+        Ok((
+            String::from_utf8_lossy(&buf).into_owned(),
+            meta.len() as usize > max_bytes,
+            meta.len(),
+        ))
+    }
+
+    /// Execute the plan bound to an approval that was created by a chat tool call. The approval must already be
+    /// resolved (native dialog) — `consume` re-checks the hash of the exact stored plan, so nothing else can run.
+    pub fn approval_apply(&self, id: &str) -> NovaResult<Value> {
+        let (tool, _, _) = self.approval_info(id)?;
+        let args = self
+            .approval_args(id)
+            .ok_or_else(|| e(ErrorCode::E_NOT_FOUND, "approval.unknown"))?;
+        match tool.as_str() {
+            "fs.organize" => {
+                let ops: Vec<MoveOp> = serde_json::from_value(args["ops"].clone())
+                    .map_err(|_| e(ErrorCode::E_VALIDATION, "approval.bad_plan"))?;
+                let n = self.fs_organize_apply(id, &ops)?;
+                Ok(json!({"moved": n}))
+            }
+            "app.launch" => {
+                let app = args["id"]
+                    .as_i64()
+                    .ok_or_else(|| e(ErrorCode::E_VALIDATION, "approval.bad_plan"))?;
+                let pid = self.app_launch(id, app)?;
+                Ok(json!({"pid": pid}))
+            }
+            _ => Err(e(ErrorCode::E_VALIDATION, "approval.unsupported_tool")),
         }
     }
 

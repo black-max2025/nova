@@ -120,7 +120,7 @@ jobs:
         run: |
           & dist/engine-x1/llama-server.exe --help 2>&1 | Out-File engine-help.txt -Encoding utf8
           Select-String -Path engine-help.txt -Pattern "mmap|load-mode|mlock|--parallel|--no-webui|-ub," | ForEach-Object { $_.Line }
-          foreach ($f in "--parallel","--no-webui","--host","--port","-ub","-b","-c","-t") {
+          foreach ($f in "--jinja","--parallel","--no-webui","--host","--port","-ub","-b","-c","-t") {
             if (-not (Select-String -Path engine-help.txt -SimpleMatch -Pattern $f -Quiet)) { Write-Error "flag $f missing from engine help"; exit 1 }
           }
       - name: Import gate (no unexpected non-system DLL imports; ucrtbase imported dynamically)

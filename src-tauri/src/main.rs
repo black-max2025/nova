@@ -296,7 +296,7 @@ fn main() {
             cmds::fs_zip_verify, cmds::fs_organize_plan, cmds::fs_organize_apply, cmds::fs_recycle_plan, cmds::fs_recycle,
             cmds::sys_overview, cmds::sys_top, cmds::app_register, cmds::app_list, cmds::app_remove, cmds::app_launch,
             cmds::proc_status, cmds::proc_stop, cmds::memory_add, cmds::memory_update, cmds::memory_delete, cmds::memory_list, cmds::memory_wipe,
-            cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
+            cmds::tool_approval_apply, cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
             cmds::table_list, cmds::table_get, cmds::table_delete, cmds::table_export, cmds::research_request,
             cmds::research_run, cmds::open_link
         ])
