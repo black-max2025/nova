@@ -2,6 +2,7 @@
 //! Thin command layer. All policy, validation and persistence live in nova-core; the UI never supplies
 //! filesystem paths (engine/model locations come only from native dialogs opened here).
 
+mod bg;
 mod cmds;
 
 use std::path::PathBuf;
@@ -247,6 +248,16 @@ fn chat_stop(app: State<App>) {
 }
 
 fn main() {
+    // Headless mode used by the Windows Scheduled Task: deliver due reminders and exit (no window, no engine).
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.iter().any(|a| a == "--reminder-tick") {
+        if let Some(i) = argv.iter().position(|a| a == "--data-dir") {
+            if let Some(d) = argv.get(i + 1) {
+                bg::tick(std::path::Path::new(d));
+            }
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -255,6 +266,10 @@ fn main() {
             std::fs::create_dir_all(&dir)?;
             let core = Core::open(&dir).map_err(|e| format!("{:?}: {}", e.code, e.message_key))?;
             let core = Arc::new(core);
+            if let Ok(exe) = std::env::current_exe() {
+                let (c, d) = (core.clone(), dir.clone());
+                std::thread::spawn(move || bg::sync_task(&c, &exe, &d));
+            }
             app.manage(App { core: core.clone(), sys: Mutex::new(System::new()) });
             // Engine/model shipped with the installer, if any. Off the UI thread (hashing takes a moment).
             if let Ok(res) = app.path().resource_dir() {
@@ -296,7 +311,7 @@ fn main() {
             cmds::fs_zip_verify, cmds::fs_organize_plan, cmds::fs_organize_apply, cmds::fs_recycle_plan, cmds::fs_recycle,
             cmds::sys_overview, cmds::sys_top, cmds::app_register, cmds::app_list, cmds::app_remove, cmds::app_launch,
             cmds::proc_status, cmds::proc_stop, cmds::memory_add, cmds::memory_update, cmds::memory_delete, cmds::memory_list, cmds::memory_wipe,
-            cmds::tool_approval_apply, cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
+            cmds::tool_approval_apply, cmds::bg_status, cmds::bg_set, cmds::notify_test, cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
             cmds::table_list, cmds::table_get, cmds::table_delete, cmds::table_export, cmds::research_request,
             cmds::research_run, cmds::open_link
         ])

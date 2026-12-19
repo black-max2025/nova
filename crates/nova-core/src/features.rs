@@ -717,6 +717,19 @@ impl Core {
     pub fn reminder_set_enabled(&self, id: i64, on: bool) -> NovaResult<()> {
         self.db.lock().unwrap().reminder_set_enabled(id, on)
     }
+    /// Snooze: fire again `minutes` from now (works on a fired/completed reminder too).
+    pub fn reminder_snooze(&self, id: i64, minutes: i64, now: i64) -> NovaResult<i64> {
+        let m = minutes.clamp(1, 7 * 24 * 60);
+        let due = now + m * 60;
+        self.db.lock().unwrap().reminder_reschedule(id, due)?;
+        self.audit(
+            "reminder.snooze",
+            "executed",
+            json!({"id": id, "minutes": m}),
+            "ok",
+        );
+        Ok(due)
+    }
     pub fn reminder_delete(&self, id: i64) -> NovaResult<()> {
         self.db.lock().unwrap().reminder_delete(id)?;
         self.audit("reminder.delete", "executed", json!({"id": id}), "ok");
@@ -726,9 +739,12 @@ impl Core {
     /// (recurring ones advance; missed occurrences collapse into one notification).
     pub fn reminders_fire_due(&self, now: i64) -> NovaResult<Vec<nova_db::Reminder>> {
         let db = self.db.lock().unwrap();
-        let due = db.reminder_due(now)?;
-        for r in &due {
-            db.reminder_fired(r.id, now)?;
+        let mut due = Vec::new();
+        for r in db.reminder_due(now)? {
+            // claimed atomically: the running app and the background tick can race, only one delivers
+            if db.reminder_claim(r.id, now)? {
+                due.push(r);
+            }
         }
         drop(db);
         if !due.is_empty() {

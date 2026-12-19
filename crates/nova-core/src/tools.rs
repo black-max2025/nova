@@ -126,6 +126,9 @@ impl Core {
             spec("cancel_reminder", "Delete a reminder by id.", obj(json!({"id":{"type":"integer"}}), &["id"]), false),
             spec("update_reminder", "Change a reminder's time and/or text.",
                 obj(json!({"id":{"type":"integer"},"when":{"type":"string"},"text":{"type":"string"}}), &["id"]), false),
+            spec("snooze_reminder", "Postpone a reminder by N minutes.",
+                obj(json!({"id":{"type":"integer"},"minutes":{"type":"integer"}}), &["id"]), false),
+            spec("complete_reminder", "Mark a reminder as done (it will not fire again).", obj(json!({"id":{"type":"integer"}}), &["id"]), false),
             spec("save_memory", "Save a note the user asked you to remember.", obj(json!({"text":{"type":"string"}}), &["text"]), false),
             spec("search_memory", "Search the user's saved notes.", obj(json!({"query":{"type":"string"}}), &[]), false),
             spec("list_apps", "Applications the user approved NOVA to launch.", obj(json!({}), &[]), false),
@@ -155,6 +158,21 @@ impl Core {
                 .map(|t| json!({"type":"function","function":{"name":t.name,"description":t.description,"parameters":t.params}}))
                 .collect(),
         )
+    }
+
+    pub fn setting_set_json(&self, key: &str, value: &Value) -> nova_types::NovaResult<()> {
+        self.db.lock().unwrap().setting_set(key, value)
+    }
+
+    pub fn setting_get_bool(&self, key: &str, default: bool) -> bool {
+        self.db
+            .lock()
+            .unwrap()
+            .setting_get(key)
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(default)
     }
 
     fn tz_offset_min(&self) -> i64 {
@@ -377,6 +395,25 @@ impl Core {
                     Err(e) => ToolOutcome::from_err(e),
                 }
             }
+            "snooze_reminder" => match a.get("id").and_then(Value::as_i64) {
+                None => ToolOutcome::err("missing 'id'"),
+                Some(id) => {
+                    let mins = a.get("minutes").and_then(Value::as_i64).unwrap_or(10);
+                    match self.reminder_snooze(id, mins, Self::now_unix()) {
+                        Ok(due) => ToolOutcome::ok(
+                            json!({"reminder_id": id, "due_local": timeparse::format_local(due, self.tz_offset_min())}),
+                        ),
+                        Err(e) => ToolOutcome::from_err(e),
+                    }
+                }
+            },
+            "complete_reminder" => match a.get("id").and_then(Value::as_i64) {
+                None => ToolOutcome::err("missing 'id'"),
+                Some(id) => match self.reminder_set_enabled(id, false) {
+                    Ok(()) => ToolOutcome::ok(json!({"reminder_id": id, "status": "completed"})),
+                    Err(e) => ToolOutcome::from_err(e),
+                },
+            },
             "save_memory" => match str_arg(a, "text") {
                 None => ToolOutcome::err("missing 'text'"),
                 Some(t) => match self.memory_add("note", t, "") {

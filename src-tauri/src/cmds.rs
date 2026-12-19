@@ -6,7 +6,7 @@ use crate::{App, R};
 use nova_core::features::{ApprovalView, ResearchResult, RootView, SpaceReport};
 use nova_files::{DupGroup, Filter, MoveOp, OrganizeBy, RemovalItem, ScanResult, VerifyReport, ZipReport};
 use nova_types::{ErrorCode, NovaError};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 fn ne(c: ErrorCode, k: &str) -> NovaError {
@@ -343,4 +343,40 @@ pub async fn model_download(app: AppHandle, state: State<'_, App>, id: String, o
 #[tauri::command]
 pub fn model_download_cancel(state: State<App>) {
     state.core.model_download_cancel()
+}
+
+// ---------------- background reminders / notification diagnostics ----------------
+
+#[tauri::command]
+pub fn bg_status() -> crate::bg::BgStatus {
+    crate::bg::status()
+}
+/// Turn the background reminder task on/off (a per-user scheduled task; never needs administrator rights).
+#[tauri::command]
+pub async fn bg_set(app: AppHandle, state: State<'_, App>, on: bool) -> R<crate::bg::BgStatus> {
+    let c = state.core.clone();
+    let dir = app.path().app_data_dir().map_err(|_| ne(ErrorCode::E_INTERNAL, "path.error"))?;
+    blocking(move || {
+        c.setting_set_json("reminders.background", &serde_json::json!(on))?;
+        let exe = std::env::current_exe().map_err(|_| ne(ErrorCode::E_INTERNAL, "path.error"))?;
+        let r = if on { crate::bg::register(&exe, &dir) } else { crate::bg::unregister() };
+        let mut st = crate::bg::status();
+        if let Err(m) = r {
+            st.detail = m;
+        }
+        Ok(st)
+    })
+    .await
+}
+/// Show a real Windows toast now and report the real outcome (for diagnosing disabled notifications).
+#[tauri::command]
+pub async fn notify_test() -> R<crate::bg::BgStatus> {
+    blocking(|| {
+        let mut st = crate::bg::status();
+        if let Err(m) = crate::bg::toast("NOVA", "Notification test") {
+            st.detail = m;
+        }
+        Ok(st)
+    })
+    .await
 }

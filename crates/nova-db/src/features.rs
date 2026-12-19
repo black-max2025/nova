@@ -230,6 +230,12 @@ impl Db {
     /// Record that `r` was delivered at `at`. One-shot reminders are disabled; recurring ones advance to the first
     /// occurrence strictly after `at` (missed occurrences while the app was closed collapse into this single firing).
     pub fn reminder_fired(&self, id: i64, at: i64) -> NovaResult<()> {
+        self.reminder_claim(id, at).map(|_| ())
+    }
+
+    /// Atomically claim the firing of reminder `id`: returns true only for the process/thread that actually advanced
+    /// or disabled it (the running app and the background tick may race; exactly one notification results).
+    pub fn reminder_claim(&self, id: i64, at: i64) -> NovaResult<bool> {
         let r: Reminder = self
             .conn
             .query_row(
@@ -249,17 +255,31 @@ impl Db {
             nd = next_due(d, &r.recurrence);
             guard += 1;
         }
-        match nd {
+        let changed = match nd {
             Some(d) => self.conn.execute(
-                "UPDATE reminders SET due=?2,last_fired=?3 WHERE id=?1",
-                params![id, d, at],
+                "UPDATE reminders SET due=?2,last_fired=?3 WHERE id=?1 AND enabled=1 AND due=?4",
+                params![id, d, at, r.due],
             ),
             None => self.conn.execute(
-                "UPDATE reminders SET enabled=0,last_fired=?2 WHERE id=?1",
-                params![id, at],
+                "UPDATE reminders SET enabled=0,last_fired=?2 WHERE id=?1 AND enabled=1 AND due=?3",
+                params![id, at, r.due],
             ),
         }
         .map_err(internal)?;
+        Ok(changed == 1)
+    }
+    /// Move a reminder to a new due time and (re-)enable it (snooze / edit).
+    pub fn reminder_reschedule(&self, id: i64, due: i64) -> NovaResult<()> {
+        let n = self
+            .conn
+            .execute(
+                "UPDATE reminders SET due=?2,enabled=1 WHERE id=?1",
+                params![id, due],
+            )
+            .map_err(internal)?;
+        if n == 0 {
+            return Err(NovaError::new(ErrorCode::E_NOT_FOUND, "reminder.not_found"));
+        }
         Ok(())
     }
     pub fn reminder_set_enabled(&self, id: i64, on: bool) -> NovaResult<()> {
@@ -458,6 +478,28 @@ mod tests {
         assert!(l.iter().find(|r| r.id == future).unwrap().enabled);
         assert!(d.reminder_add("", "", 1, "none").is_err());
         assert!(d.reminder_add("x", "", 1, "hourly").is_err());
+    }
+
+    #[test]
+    fn reminder_claim_is_exactly_once_and_reschedule_rearms() {
+        let d = db();
+        let id = d.reminder_add("once", "", 1000, "none").unwrap();
+        assert!(
+            d.reminder_claim(id, 2000).unwrap(),
+            "first process wins the claim"
+        );
+        assert!(
+            !d.reminder_claim(id, 2000).unwrap(),
+            "second process must not fire it again"
+        );
+        assert!(d.reminder_due(2000).unwrap().is_empty());
+        d.reminder_reschedule(id, 5000).unwrap();
+        assert_eq!(
+            d.reminder_due(5000).unwrap().len(),
+            1,
+            "snooze re-arms a fired reminder"
+        );
+        assert!(d.reminder_reschedule(99_999, 1).is_err());
     }
 
     #[test]
