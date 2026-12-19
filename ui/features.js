@@ -12,6 +12,7 @@ show = function (view) {
   if (view === "apps") { loadApps(); loadTop(); }
   if (view === "memory") loadMem();
   if (view === "reminders") loadRem();
+  if (view === "settings" && window.loadSettings) loadSettings();
   if (view === "tables") loadTables();
 };
 const _applyLang = applyLang;
@@ -143,8 +144,9 @@ async function loadRem() {
   if (!rs.length) box.append(el("div", "muted", t("rem.empty")));
   rs.forEach((r) => { const c = el("div", "card item"); const tx = el("div"); tx.append(el("b", null, r.title), el("div", "muted", new Date(r.due * 1000).toLocaleString(S.lang === "ar" ? "ar-EG" : "en-GB") + (r.recurrence !== "none" ? "  ·  " + r.recurrence : "")));
     const on = el("button", "ghost", r.enabled ? t("rem.on") : t("rem.off")); on.onclick = async () => { await call("reminder_enable", { id: r.id, on: !r.enabled }); loadRem(); };
+    const sz = el("button", "ghost", t("rem.snooze")); sz.onclick = async () => { await call("reminder_snooze", { id: r.id, minutes: 10 }); toast(t("rem.snoozed")); loadRem(); };
     const d = el("button", "ghost", t("rem.del")); d.onclick = async () => { await call("reminder_delete", { id: r.id }); loadRem(); };
-    c.append(tx, on, d); box.append(c); });
+    c.append(tx, on, sz, d); box.append(c); });
 }
 $("rAdd").onclick = async () => {
   const title = $("rTitle").value.trim(), when = $("rWhen").value; if (!title || !when) { toast(t("rem.needtitle"), true); return; }

@@ -899,6 +899,9 @@ impl Core {
         if q.is_empty() || q.len() > 300 {
             return Err(e(ErrorCode::E_VALIDATION, "web.bad_query"));
         }
+        if !self.setting_get_bool("internet.enabled", false) {
+            return Err(e(ErrorCode::E_PERM_DENIED, "web.internet_off"));
+        }
         Ok(self.approval_request(
             "web.research",
             json!({"query": q, "max_pages": RESEARCH_MAX_PAGES}),
@@ -914,7 +917,10 @@ impl Core {
             "web.research",
             &json!({"query": q, "max_pages": RESEARCH_MAX_PAGES}),
         )?;
-        let hits = self.feat.web.search(q, 8)?;
+        let hits = self
+            .feat
+            .web
+            .search_safe(q, 8, &self.setting_str("internet.safe_search"))?;
         let (mut pages, mut failed) = (vec![], vec![]);
         for h in hits.iter().take(RESEARCH_MAX_PAGES + 2) {
             if pages.len() >= RESEARCH_MAX_PAGES {

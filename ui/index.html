@@ -20,6 +20,7 @@
     <button class="nav" data-view="memory" data-i18n="nav.memory"></button>
     <button class="nav" data-view="reminders" data-i18n="nav.reminders"></button>
     <button class="nav" data-view="tables" data-i18n="nav.tables"></button>
+    <button class="nav" data-view="settings" data-i18n="nav.settings"></button>
     <div class="spacer"></div>
     <div class="tools">
       <button id="btnLang" class="ghost" title="Language"></button>
@@ -153,6 +154,11 @@
       <div id="rList"></div>
     </section>
 
+    <section id="v-settings" class="view" hidden>
+      <h1 data-i18n="set.title"></h1>
+      <div id="setBody"></div>
+    </section>
+
     <section id="v-tables" class="view" hidden>
       <h1 data-i18n="tab.title"></h1>
       <div class="row"><input id="tName" maxlength="80" data-i18n-ph="tab.name"><button id="tNew" class="primary" data-i18n="tab.new"></button><select id="tSel"></select>
@@ -167,5 +173,6 @@
 <script src="i18n-features.js"></script>
 <script src="app.js"></script>
 <script src="features.js"></script>
+<script src="settings.js"></script>
 </body>
 </html>

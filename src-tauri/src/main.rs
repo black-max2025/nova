@@ -82,24 +82,27 @@ fn monitor(app: State<App>) -> Monitor {
 
 #[tauri::command]
 fn setting_get(app: State<App>, key: String) -> R<Option<serde_json::Value>> {
-    if !matches!(key.as_str(), "lang" | "theme" | "memory_enabled") {
+    if !nova_core::settings::schema().iter().any(|d| d.key == key) {
         return Err(NovaError::new(ErrorCode::E_VALIDATION, "settings.unknown_key"));
     }
     app.core.db.lock().unwrap().setting_get(&key)
 }
 
+/// Every write goes through the validated schema (unknown keys / invalid values are refused).
 #[tauri::command]
-fn setting_set(app: State<App>, key: String, value: serde_json::Value) -> R<()> {
-    let ok = match key.as_str() {
-        "lang" => matches!(value.as_str(), Some("ar") | Some("en")),
-        "theme" => matches!(value.as_str(), Some("dark") | Some("light")),
-        "memory_enabled" => value.is_boolean(),
-        _ => false,
-    };
-    if !ok {
-        return Err(NovaError::new(ErrorCode::E_VALIDATION, "settings.invalid"));
-    }
-    app.core.db.lock().unwrap().setting_set(&key, &value)
+fn setting_set(app: State<App>, key: String, value: serde_json::Value) -> R<serde_json::Value> {
+    app.core.settings_set(&key, value)
+}
+
+#[tauri::command]
+fn settings_all(app: State<App>) -> R<serde_json::Value> {
+    app.core.settings_all()
+}
+
+/// Last audit entries (newest first) for the Settings → Audit section, plus chain verification.
+#[tauri::command]
+fn audit_tail(app: State<App>, n: usize) -> R<serde_json::Value> {
+    app.core.audit_tail(n.clamp(1, 500))
 }
 
 // ---- engines ----
@@ -303,7 +306,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            app_info, monitor, setting_get, setting_set, engine_import, engine_list, engine_import_mock, model_import,
+            app_info, monitor, setting_get, setting_set, settings_all, audit_tail, engine_import, engine_list, engine_import_mock, model_import,
             model_list, model_unregister, model_load, model_unload, engine_status, conv_create, conv_list, conv_rename,
             conv_delete, msg_list, chat_send, chat_stop,
             cmds::model_catalog, cmds::model_download, cmds::model_download_cancel,
@@ -311,7 +314,7 @@ fn main() {
             cmds::fs_zip_verify, cmds::fs_organize_plan, cmds::fs_organize_apply, cmds::fs_recycle_plan, cmds::fs_recycle,
             cmds::sys_overview, cmds::sys_top, cmds::app_register, cmds::app_list, cmds::app_remove, cmds::app_launch,
             cmds::proc_status, cmds::proc_stop, cmds::memory_add, cmds::memory_update, cmds::memory_delete, cmds::memory_list, cmds::memory_wipe,
-            cmds::tool_approval_apply, cmds::bg_status, cmds::bg_set, cmds::notify_test, cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
+            cmds::tool_approval_apply, cmds::bg_status, cmds::reminder_snooze, cmds::bg_set, cmds::notify_test, cmds::reminder_add, cmds::reminder_list, cmds::reminder_enable, cmds::reminder_delete, cmds::table_save,
             cmds::table_list, cmds::table_get, cmds::table_delete, cmds::table_export, cmds::research_request,
             cmds::research_run, cmds::open_link
         ])

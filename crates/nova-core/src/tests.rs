@@ -674,3 +674,56 @@ fn file_tools_return_real_data_and_organize_needs_approval() {
         "nothing may move before approval"
     );
 }
+
+#[test]
+fn settings_are_validated_and_really_change_behavior() {
+    let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    set_mock("0", "1", "1");
+    let d = tempfile::tempdir().unwrap();
+    let core = Core::open(&d.path().join("data"))
+        .unwrap()
+        .with_hw(fx_mem(8.0, 5.0));
+    // the app-internal timezone key must be accepted (it was silently rejected before)
+    core.settings_set("tz_offset_min", json!(180)).unwrap();
+    assert_eq!(core.setting_i64("tz_offset_min"), 180);
+    // unknown keys / bad values / bad tool names are refused
+    assert!(core.settings_set("evil.key", json!(1)).is_err());
+    assert!(core.settings_set("lang", json!("fr")).is_err());
+    assert!(core.settings_set("engine.ctx_max", json!(99)).is_err());
+    assert!(core
+        .settings_set("tools.disabled", json!(["no_such_tool"]))
+        .is_err());
+    // internet is off by default: research cannot even be requested
+    assert!(core.research_request("rust").is_err());
+    core.settings_set("internet.enabled", json!(true)).unwrap();
+    assert!(core.research_request("rust").is_ok());
+    // context cap controls the real engine launch
+    core.engine_import(&engine_dir(d.path()), "b1", "x1")
+        .unwrap();
+    let m = core.model_import(&small_model(d.path(), "t.gguf")).unwrap();
+    core.settings_set("engine.ctx_max", json!(1024)).unwrap();
+    assert_eq!(core.model_load(m.id, Profile::Automatic).unwrap().ctx, 1024);
+    core.settings_set("engine.threads", json!(1)).unwrap();
+    assert_eq!(
+        core.model_load(m.id, Profile::Automatic).unwrap().threads,
+        1
+    );
+    // page payload lists tools and hides the internal key
+    let all = core.settings_all().unwrap();
+    assert!(all["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["key"] != "tz_offset_min"));
+    assert!(all["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "create_reminder"));
+    let tail = core.audit_tail(5).unwrap();
+    assert!(tail["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["tool"] == "settings.set"));
+}

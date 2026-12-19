@@ -380,3 +380,8 @@ pub async fn notify_test() -> R<crate::bg::BgStatus> {
     })
     .await
 }
+
+#[tauri::command]
+pub fn reminder_snooze(state: State<App>, id: i64, minutes: i64) -> R<i64> {
+    state.core.reminder_snooze(id, minutes, nova_core::Core::now_unix())
+}

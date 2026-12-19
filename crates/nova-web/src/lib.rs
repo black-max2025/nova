@@ -226,12 +226,24 @@ impl Web {
 
     /// Keyless web search through DuckDuckGo's HTML endpoint (call only after user approval).
     pub fn search(&self, query: &str, limit: usize) -> NovaResult<Vec<SearchHit>> {
+        self.search_safe(query, limit, "strict")
+    }
+
+    /// SafeSearch level: "strict" (default), "moderate" or "off" (DuckDuckGo `kp` parameter 1 / -1 / -2).
+    pub fn search_safe(&self, query: &str, limit: usize, safe: &str) -> NovaResult<Vec<SearchHit>> {
         let q = query.trim();
         if q.is_empty() || q.len() > 300 {
             return Err(err(ErrorCode::E_VALIDATION, "web.bad_query"));
         }
         let mut url = url::Url::parse("https://html.duckduckgo.com/html/").expect("static url");
-        url.query_pairs_mut().append_pair("q", q);
+        let kp = match safe {
+            "off" => "-2",
+            "moderate" => "-1",
+            _ => "1",
+        };
+        url.query_pairs_mut()
+            .append_pair("q", q)
+            .append_pair("kp", kp);
         let (body, _, _) = self.get_text(&url)?;
         Ok(parse_ddg(&body, limit))
     }

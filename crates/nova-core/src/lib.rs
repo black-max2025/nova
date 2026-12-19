@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod features;
+pub mod settings;
 pub mod timeparse;
 pub mod tools;
 
@@ -618,7 +619,15 @@ impl Core {
             );
         }
         let engine = self.pick_engine()?;
-        let threads = nova_hw::default_threads(&self.hw);
+        let threads = match self.setting_i64("engine.threads") {
+            n if n >= 1 => (n as u32).min(self.hw.logical_threads.max(1)),
+            _ => nova_hw::default_threads(&self.hw),
+        };
+        let mut plan = plan;
+        let cap = self.setting_i64("engine.ctx_max") as u32;
+        if plan.ctx > cap {
+            plan.ctx = cap.max(512);
+        }
         let cfg = EngineConfig {
             exe: PathBuf::from(&engine.path),
             model: PathBuf::from(&row.path),
