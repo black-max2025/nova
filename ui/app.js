@@ -194,9 +194,29 @@ function fill(b, m) {
   if (m.tokens_out) meta.push(m.tokens_out + " tok");
   if (meta.length) b.append(el("small", null, meta.join(" · ")));
 }
+function toolCard(card) {
+  const b = el("div", "msg tool " + (card.ok ? "ok" : "bad"));
+  const head = el("b", null, "🛠 " + card.name + (card.ok ? "" : " ✕"));
+  const body = el("pre", null, JSON.stringify(card.result, null, 1).slice(0, 1800));
+  b.append(head, body);
+  if (card.approval) {
+    const btn = el("button", "primary", t("tool.approve"));
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { const r = await invoke("tool_approval_apply", { id: card.approval.id, nonce: card.approval.nonce }); b.append(el("div", null, t("tool.done") + " " + JSON.stringify(r))); btn.remove(); }
+      catch (e) { toast(errText(e), true); btn.disabled = false; }
+    };
+    b.append(el("div", null, card.approval.summary), btn);
+  }
+  return b;
+}
 async function openConv(id) {
   S.conv = id; const msgs = await call("msg_list", { convId: id }); const box = $("msgs"); box.replaceChildren();
-  for (const m of msgs) fill(bubble(m.role), m);
+  for (const m of msgs) {
+    if (m.role === "tool") { try { const c = JSON.parse(m.content); c.approval = null; box.append(toolCard(c)); } catch (_) {} continue; }
+    if (m.role === "assistant" && !m.content && !m.reasoning) continue;
+    fill(bubble(m.role), m);
+  }
   box.scrollTop = box.scrollHeight;
 }
 $("newConv").onclick = async () => { S.conv = await call("conv_create", { title: t("chat.untitled") }); $("msgs").replaceChildren(); loadConvs(); };
@@ -205,9 +225,14 @@ async function send() {
   if (S.conv == null) S.conv = await call("conv_create", { title: text.slice(0, 40) });
   S.busy = true; $("send").hidden = true; $("stop").hidden = false; $("input").value = "";
   const ub = bubble("user"); ub.textContent = text;
-  const ab = bubble("assistant"); const live = { content: "", reasoning: "" };
+  let ab = bubble("assistant"); let live = { content: "", reasoning: "" };
   const ch = new Channel();
   ch.onmessage = (ev) => {
+    if (ev.kind === "tool") {
+      if (!live.content && !live.reasoning) ab.remove();
+      $("msgs").append(toolCard({ name: ev.name, ok: ev.ok, result: ev.result, approval: ev.approval }));
+      ab = bubble("assistant"); live = { content: "", reasoning: "" }; $("msgs").scrollTop = $("msgs").scrollHeight; return;
+    }
     if (ev.kind === "token") live.content += ev.text; else if (ev.kind === "reasoning") live.reasoning += ev.text;
     else if (ev.kind === "finished") { live.partial = ev.partial; live.tps = ev.tps; live.tokens_out = ev.tokens_out; }
     else if (ev.kind === "failed") toast(errText({ code: ev.code, message_key: ev.message_key }), true);
@@ -230,5 +255,6 @@ $("btnTheme").onclick = async () => { S.theme = S.theme === "dark" ? "light" : "
   const sl = await invoke("setting_get", { key: "lang" });
   S.lang = sl || ((navigator.language || "en").startsWith("ar") ? "ar" : "en");
   S.theme = (await invoke("setting_get", { key: "theme" })) || "dark";
+  await invoke("setting_set", { key: "tz_offset_min", value: -new Date().getTimezoneOffset() }).catch(() => {});
   applyLang(); firstRun(); pollMonitor(); setInterval(pollMonitor, 2000); setInterval(refreshStatus, 4000);
 })();

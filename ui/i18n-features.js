@@ -71,6 +71,8 @@ Object.assign(I18N.en, {
   "errk.engine.load_failed": "The engine failed to load the model (not a memory problem it reported).",
   "errk.engine.ready_timeout": "The engine did not become ready in time.",
   "load.report": "Load report",
+  "tool.approve": "Review & approve",
+  "tool.done": "Done:",
 });
 Object.assign(I18N.ar, {
   "errk.engine.invalid_arguments": "مرّر NOVA خيارًا لا يقبله إصدار المحرك هذا (عدم توافق إصدارات وليس مشكلة ذاكرة).",
@@ -82,4 +84,6 @@ Object.assign(I18N.ar, {
   "errk.engine.load_failed": "فشل المحرك في تحميل النموذج (ليست مشكلة ذاكرة أبلغ عنها).",
   "errk.engine.ready_timeout": "لم يصبح المحرك جاهزًا في الوقت المناسب.",
   "load.report": "تقرير التحميل",
+  "tool.approve": "مراجعة وموافقة",
+  "tool.done": "تم:",
 });
