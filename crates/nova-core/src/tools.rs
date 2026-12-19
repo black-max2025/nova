@@ -230,7 +230,7 @@ impl Core {
                     Ok(mut r) => {
                         let total: u64 = r.files.iter().map(|x| x.size).sum();
                         let count = r.files.len();
-                        r.files.sort_by(|x, y| y.size.cmp(&x.size));
+                        r.files.sort_by_key(|x| std::cmp::Reverse(x.size));
                         r.files.truncate(40);
                         ToolOutcome::ok(
                             json!({"root": r.root, "file_count": count, "total_bytes": total, "largest_first": r.files,
@@ -252,7 +252,7 @@ impl Core {
                     Ok(mut g) => {
                         let n = g.len();
                         let wasted: u64 = g.iter().map(|x| x.wasted).sum();
-                        g.sort_by(|x, y| y.wasted.cmp(&x.wasted));
+                        g.sort_by_key(|x| std::cmp::Reverse(x.wasted));
                         g.truncate(15);
                         ToolOutcome::ok(
                             json!({"duplicate_groups": n, "wasted_bytes": wasted, "top_groups": g}),
