@@ -316,6 +316,8 @@ def prove_group(group_ranges, xr, attr):
                 sr = range_of(xr["ranges"], src, xr.get("fn_of"))
                 if sr is not None and sr in gset:
                     continue  # internal to the flagged group
+                if attr and attr.lookup(src)[0] in objs:
+                    continue  # another routine of the same CRT object (e.g. MoveAbove128 inside the memcpy variant object)
                 external += 1
                 gf = xr["guard_first"].get(sr[0]) if sr else None
                 name = attr.lookup(src) if attr else ("?", "?")
